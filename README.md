@@ -206,6 +206,7 @@ Copy `.dev.vars.example` and fill in the required values. Cloudflare bindings ar
 | `ENVIRONMENT` | Runtime stage; production rejects requests if Access config is missing. |
 | `ALLOWED_ORIGINS` | CSV allow-list for the CORS middleware (`*` permits all). |
 | `AUTH_ROUTES` | CSV of routes requiring auth; leave empty to protect everything except the built-in public paths. |
+| `WRITE_API_KEY` | Secret required as `Authorization: Bearer <key>` on every upload, edit and delete, regardless of `AUTH_ROUTES`. If it is not set, only a valid Access JWT can write. |
 | `ENABLE_AUTH` | Toggle auth globally. |
 | `LOG_LEVEL` | Pino log level for request logging. |
 | `MAX_UPLOAD_SIZE_MB` | Worker runtime env var (set in Wrangler `vars`) used to cap upload sizes. |

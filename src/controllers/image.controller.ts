@@ -2,7 +2,7 @@ import type { AppContext } from '../app';
 import type { ImageService } from '../services/image.service';
 import type { ImageMapper } from '../utils/image-mapper';
 import { requestLogger } from '../utils/logger';
-import { parseErrorMessage } from '../utils/utils';
+import { MAX_DESCRIPTION_LENGTH, parseErrorMessage } from '../utils/utils';
 
 export class ImageController {
     constructor(private imageService: ImageService, private mapperService: ImageMapper,) { }
@@ -100,6 +100,28 @@ export class ImageController {
             const errorMessage = parseErrorMessage(error);
             logger.error(`Failed to upload image from external source: ${errorMessage}`);
             return c.json({ errorMessage: 'Failed to upload image from external source.' }, 500)
+        }
+    }
+
+    async updateImage(c: AppContext): Promise<Response> {
+        const id = String(c.req.param('id'));
+        const body: unknown = await c.req.json().catch(() => undefined);
+        const value = (body as { description?: unknown } | undefined)?.description;
+        const description = typeof value === 'string' ? value.trim() : '';
+        if (!description || description.length > MAX_DESCRIPTION_LENGTH) {
+            return c.json({ errorMessage: `A description of 1 to ${MAX_DESCRIPTION_LENGTH} characters is required` }, 400);
+        }
+
+        try {
+            const image = await this.imageService.updateImageDescription(c, id, description);
+            if (!image) {
+                return c.json({ errorMessage: `Image with id ${id} not found` }, 404);
+            }
+            return c.json({ data: image }, 200);
+        } catch (error: unknown) {
+            const logger = requestLogger(c);
+            logger.error(`Failed to update image with id ${id}: ${parseErrorMessage(error)}`);
+            return c.json({ errorMessage: 'Failed to update image.' }, 500)
         }
     }
 

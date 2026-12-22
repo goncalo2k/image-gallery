@@ -18,6 +18,10 @@ function buildAuthHeaders() {
     Accept: "application/json",
   };
 
+  if (process.env.WRITE_API_KEY) {
+    headers.Authorization = `Bearer ${process.env.WRITE_API_KEY}`;
+  }
+
   if (CLIENT_ID_HEADER && CLIENT_SECRET_HEADER && CLIENT_ID && CLIENT_SECRET) {
     headers[CLIENT_ID_HEADER] = CLIENT_ID;
     headers[CLIENT_SECRET_HEADER] = CLIENT_SECRET;

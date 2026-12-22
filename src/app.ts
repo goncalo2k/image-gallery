@@ -26,6 +26,7 @@ export interface Bindings {
   ANALOGS_METADATA_DB: D1Database,
   ALT_HEADER_NAME: string,
   POLICY_AUD: string,
+  WRITE_API_KEY?: string,
   TEAM_DOMAIN: string,
   ENVIRONMENT: Environmnents,
   ALLOWED_ORIGINS: string,

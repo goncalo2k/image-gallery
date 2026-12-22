@@ -207,6 +207,14 @@ export class ImageService {
         };
     }
 
+    async updateImageDescription(c: AppContext, id: string, description: string): Promise<Partial<Image> | undefined> {
+        const row = await c.env.ANALOGS_METADATA_DB.prepare(
+            'UPDATE images SET description = ? WHERE id = ? RETURNING id, name, description, content_type, created_at'
+        ).bind(description, id).first();
+
+        return row ? this.mapperService.mapRowToPartialImage(row) : undefined;
+    }
+
     async deleteImage(c: AppContext, id: string): Promise<DeleteResponse> {
         const [blobResult, metadataResult] = await Promise.allSettled([
             this.deleteImageBlob(c.env.ANALOGS_BUCKET, id),
