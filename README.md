@@ -6,7 +6,7 @@ Edge-native image ingestion and metadata API built for Cloudflare Workers. Binar
 
 - **Cloudflare-native stack** – Workers runtime with bindings for R2 (`ANALOGS_BUCKET`), D1 (`ANALOGS_METADATA_DB`), AI (`AI`), Images (`IMAGES`), and the Cache API.
 - **Multiple ingestion paths** – Accept file upload or fetch a remote URL, sanitize its name, and persist both the blob and metadata.
-- **AI-powered accessibility** – Missing descriptions trigger `@cf/llava-hf/llava-1.5-7b-hf`; oversized buffers are resized via the Images binding before inference to save tokens.
+- **AI-powered accessibility** – Missing descriptions trigger `@cf/google/gemma-4-26b-a4b-it`; oversized buffers are resized via the Images binding before inference to save tokens.
 - **Resilient writes** – Blob upload and description generation happen in parallel, and metadata persistence runs in `executionCtx.waitUntil`. Failures trigger best-effort cleanup.
 - **Edge caching & headers** – Successful `GET /images/:name` responses emit immutable caching headers, an opinionated `ETag`, and store the object in `caches.default` for future hits.
 - **Defense in depth** – Request logging + correlation IDs, configurable CORS, opt-in Cloudflare Access JWT validation, and CSP/security headers protect every response.
@@ -35,7 +35,7 @@ Edge-native image ingestion and metadata API built for Cloudflare Workers. Binar
 | --- | --- |
 | `ANALOGS_BUCKET` (R2) | Stores the binary files. Responses set long-lived cache headers and reuse the cached body when possible. |
 | `ANALOGS_METADATA_DB` (D1) | Persists name, description, content type, and timestamp. Reads use pagination helpers with bounds checking. |
-| `AI` | Executes `@cf/llava-hf/llava-1.5-7b-hf` to produce alt descriptions when users omit them. |
+| `AI` | Executes `@cf/google/gemma-4-26b-a4b-it` to produce alt descriptions when users omit them. |
 | `IMAGES` | Optional binding for Cloudflare Images used exclusively to downscale large buffers before calling AI. |
 | Cache API | `ImageController.getImage` writes successful responses to `caches.default` with ETag + immutable TTL. |
 

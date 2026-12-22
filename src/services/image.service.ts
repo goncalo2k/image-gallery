@@ -9,6 +9,14 @@ import { allowedImageMimeTypesList, bufferToStream, BYTES_PER_MB, getPaginationP
 
 
 
+const ALT_TEXT_MODEL = '@cf/google/gemma-4-26b-a4b-it';
+const ALT_TEXT_PROMPT = "Write alt text for this photo: one plain sentence, at most 25 words, describing what is visible. "
+    + "Do not start with 'A photo of' or 'An image of'. Reply with the sentence only.";
+
+interface ChatCompletion {
+    choices?: { message?: { content?: string | null } }[];
+}
+
 export class ImageService {
     constructor(private mapperService: ImageMapper) { }
 
@@ -41,9 +49,9 @@ export class ImageService {
 
         const metadataResult = await ANALOGS_METADATA_DB.prepare('SELECT name, description, created_at FROM images WHERE id = ? LIMIT 1').bind(id).first();
         const createdAt = metadataResult?.created_at as string;
-        const description = metadataResult?.description as string;
+        const description = (metadataResult?.description as string | null | undefined) ?? '';
         const name = metadataResult?.name as string;
-        if (!description || !createdAt) {
+        if (!createdAt) {
             return undefined;
         }
 
@@ -99,7 +107,11 @@ export class ImageService {
 
             const descriptionPromise = body.description
                 ? Promise.resolve(body.description)
-                : this.generateImageAltText(c.env.AI, c.env.IMAGES, fileBuffer);
+                : this.generateImageAltText(c.env.AI, c.env.IMAGES, fileBuffer, normalizedContentType).catch((error: unknown) => {
+                    // A photo without a description is still worth keeping, and it can be described later.
+                    console.error('Description could not be generated:', parseErrorMessage(error));
+                    return '';
+                });
 
             const [uploadResult, descriptionResult] = await Promise.allSettled([
                 uploadPromise,
@@ -243,11 +255,11 @@ export class ImageService {
 
         const descriptionResult = await ANALOGS_METADATA_DB.prepare('SELECT id, description, created_at, content_type FROM images WHERE name = ? LIMIT 1').bind(name).first();
         const createdAt = descriptionResult?.created_at as string;
-        const description = descriptionResult?.description as string;
+        const description = (descriptionResult?.description as string | null | undefined) ?? '';
         const id = descriptionResult?.id as string;
         const contentType = descriptionResult?.content_type as string;
         
-        if (!description || !createdAt || !id || !contentType) {
+        if (!createdAt || !id || !contentType) {
             return undefined;
         }
 
@@ -317,22 +329,27 @@ export class ImageService {
         await ANALOGS_BUCKET.delete(id);
     }
 
-    private async generateImageAltText(AI_WORKER: Ai, IMAGES: ImagesBinding, fileBuffer: ArrayBuffer): Promise<string> {
+    private async generateImageAltText(AI_WORKER: Ai, IMAGES: ImagesBinding, fileBuffer: ArrayBuffer, contentType: string): Promise<string> {
         const resizedBuffer = await this.resizeImageForAI(IMAGES, fileBuffer);
+        const imageType = resizedBuffer === fileBuffer ? contentType : 'image/jpeg';
 
         const input = {
-            image: [...new Uint8Array(resizedBuffer)],
-            prompt: "Generate a caption for this image",
+            messages: [{
+                role: 'user',
+                content: [
+                    { type: 'text', text: ALT_TEXT_PROMPT },
+                    { type: 'image_url', image_url: { url: `data:${imageType};base64,${Buffer.from(resizedBuffer).toString('base64')}` } },
+                ],
+            }],
             max_tokens: 256,
+            chat_template_kwargs: { enable_thinking: false },
         };
 
-        const response = await AI_WORKER.run(
-            "@cf/llava-hf/llava-1.5-7b-hf",
-            input
-        );
+        // The generated types predate this model.
+        const run = AI_WORKER.run.bind(AI_WORKER) as unknown as (model: string, input: unknown) => Promise<ChatCompletion>;
+        const response = await run(ALT_TEXT_MODEL, input);
 
-        const description = (response as { description?: string })?.description
-            ?? (response as { response?: string })?.response;
+        const description = response.choices?.[0]?.message?.content?.trim();
         if (!description) {
             throw Error("Image generation didn't return a valid value");
         }

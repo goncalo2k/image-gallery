@@ -30,6 +30,11 @@ export function parseErrorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
+// Descriptions are free text, but a header with a line break or a character such as an emoji is refused.
+export function toHeaderValue(value: string): string {
+    return value.replace(/\s+/g, ' ').replace(/[^\x20-\x7e\xa0-\xff]/gu, '?').trim();
+}
+
 export function bufferToStream(buffer: ArrayBuffer): ReadableStream<Uint8Array> {
     const stream = new Response(buffer).body;
     if (!stream) {
