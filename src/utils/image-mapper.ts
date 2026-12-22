@@ -10,13 +10,15 @@ export class ImageMapper {
             description: row.description,
             contentType: row.content_type,
             createdAt: row.created_at,
+            hidden: row.hidden === 1,
         } as Partial<Image>
     }
     mapFormDataToImageUploadFileRequest(formData: FormData): ImageUploadFileRequest {
         return {
             name: formData.get('name'),
             file: formData.get('file'),
-            description: formData.get('description')
+            description: formData.get('description'),
+            hidden: formData.get('hidden') === 'true'
         } as ImageUploadFileRequest;
     }
 
@@ -38,13 +40,14 @@ export class ImageMapper {
             name: imageName,
             description: imageDescription,
             contentType: imageRequest.file.type,
+            hidden: imageRequest.hidden ?? false,
             file: imageRequest.file,
         } as Image;
     }
 
     mapImageToPartialImage(image: Image): Partial<Image> {
         return {
-            id: image.id, name: image.name, description: image.description, contentType: image.contentType, createdAt: image.createdAt
+            id: image.id, name: image.name, description: image.description, contentType: image.contentType, createdAt: image.createdAt, hidden: image.hidden ?? false
         } as Partial<Image>;
     }
 }

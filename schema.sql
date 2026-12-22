@@ -8,6 +8,7 @@ CREATE TABLE
     name TEXT UNIQUE NOT NULL,
     description TEXT NOT NULL,
     content_type TEXT,
+    hidden INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
 
