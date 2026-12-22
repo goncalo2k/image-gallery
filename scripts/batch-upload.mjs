@@ -16,11 +16,13 @@ const CONCURRENCY = Math.max(1, Number.parseInt(process.env.CONCURRENCY ?? "5", 
 const DELAY_MS = Math.max(0, Number.parseInt(process.env.DELAY_MS ?? "0", 10));
 
 function buildAuthHeaders() {
+  const writeKey = process.env.WRITE_API_KEY ? { Authorization: `Bearer ${process.env.WRITE_API_KEY}` } : {};
   if (!CLIENT_ID_HEADER || !CLIENT_SECRET_HEADER || !CLIENT_ID || !CLIENT_SECRET) {
-    return {};
+    return writeKey;
   }
 
   return {
+    ...writeKey,
     [CLIENT_ID_HEADER]: CLIENT_ID,
     [CLIENT_SECRET_HEADER]: CLIENT_SECRET,
   };

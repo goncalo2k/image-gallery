@@ -11,6 +11,7 @@ const imageController = new ImageController(new ImageService(mapperService), map
 imageRoutes.get('/audit', (c) => imageController.getImagesAudit(c))
 imageRoutes.post('/external', (c) => imageController.uploadExternalSourceImage(c))
 imageRoutes.get('/:id', (c) => imageController.getImage(c))
+imageRoutes.patch('/:id', (c) => imageController.updateImage(c))
 imageRoutes.delete('/:id', (c) => imageController.deleteImage(c))
 imageRoutes.get('/', (c) => imageController.getImagesMetadata(c))
 imageRoutes.post('/', (c) => imageController.uploadImage(c))

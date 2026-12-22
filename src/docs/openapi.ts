@@ -252,6 +252,35 @@ export const openApiSpec: OpenAPIObject = {
           '500': { $ref: '#/components/responses/ServerError' },
         },
       },
+      patch: {
+        tags: ['Images'],
+        summary: 'Change the description of an image',
+        parameters: [
+          {
+            name: 'id',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['description'],
+                properties: { description: { type: 'string', minLength: 1, maxLength: 1000 } },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'Updated image metadata' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '500': { $ref: '#/components/responses/ServerError' },
+        },
+      },
       delete: {
         tags: ['Images'],
         summary: 'Delete an image',
