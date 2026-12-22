@@ -21,6 +21,7 @@ interface ChatCompletion {
 export interface ImageChanges {
     description?: string;
     hidden?: boolean;
+    stack?: string | null; // null takes the photo out of its stack
 }
 
 export class ImageService {
@@ -37,7 +38,7 @@ export class ImageService {
         const total = Number(countResponse?.total);
 
         const response = await c.env.ANALOGS_METADATA_DB.prepare(
-            `SELECT id, name, description, content_type, created_at, hidden FROM images${filter} ORDER BY created_at DESC LIMIT ? OFFSET ?`
+            `SELECT id, name, description, content_type, created_at, hidden, stack FROM images${filter} ORDER BY created_at DESC LIMIT ? OFFSET ?`
         ).bind(limit, offset).run();
 
         if (!response.results) {
@@ -194,7 +195,7 @@ export class ImageService {
         const { offset, limit } = getPaginationParams(c);
 
         const metadataPromise = c.env.ANALOGS_METADATA_DB.prepare(
-            'SELECT id, name, description, content_type, created_at, hidden FROM images ORDER BY created_at DESC LIMIT ? OFFSET ?'
+            'SELECT id, name, description, content_type, created_at, hidden, stack FROM images ORDER BY created_at DESC LIMIT ? OFFSET ?'
         ).bind(limit, offset).run();
 
         const countPromise = c.env.ANALOGS_METADATA_DB.prepare(
@@ -236,8 +237,15 @@ export class ImageService {
 
     async updateImage(c: AppContext, id: string, changes: ImageChanges): Promise<Partial<Image> | undefined> {
         const row = await c.env.ANALOGS_METADATA_DB.prepare(
-            'UPDATE images SET description = COALESCE(?, description), hidden = COALESCE(?, hidden) WHERE id = ? RETURNING id, name, description, content_type, created_at, hidden'
-        ).bind(changes.description ?? null, changes.hidden === undefined ? null : Number(changes.hidden), id).first();
+            `UPDATE images SET description = COALESCE(?, description), hidden = COALESCE(?, hidden), stack = CASE WHEN ? THEN ? ELSE stack END
+             WHERE id = ? RETURNING id, name, description, content_type, created_at, hidden, stack`
+        ).bind(
+            changes.description ?? null,
+            changes.hidden === undefined ? null : Number(changes.hidden),
+            changes.stack === undefined ? 0 : 1,
+            changes.stack ?? null,
+            id,
+        ).first();
 
         return row ? this.mapperService.mapRowToPartialImage(row) : undefined;
     }
@@ -309,8 +317,8 @@ export class ImageService {
     }
 
     private async uploadImageMetadata(ANALOGS_METADATA_DB: D1Database, image: Image): Promise<boolean> {
-        const result = await ANALOGS_METADATA_DB.prepare("INSERT INTO images (id, name, description, content_type, hidden) VALUES (?, ?, ?, ?, ?)")
-            .bind(image.id, image.name, image.description, image.contentType, image.hidden ? 1 : 0)
+        const result = await ANALOGS_METADATA_DB.prepare("INSERT INTO images (id, name, description, content_type, hidden, stack) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(image.id, image.name, image.description, image.contentType, image.hidden ? 1 : 0, image.stack ?? null)
             .run();
         if (!result.success || result.meta.rows_written === 0) {
             throw Error('Insert query to D1 failed');

@@ -5,5 +5,6 @@ export interface Image {
     description: string;
     contentType: string;
     hidden?: boolean;
+    stack?: string;
     file: File;
 }

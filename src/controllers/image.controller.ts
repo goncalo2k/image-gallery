@@ -3,7 +3,7 @@ import { hasValidWriteKey } from '../middleware/auth.middleware';
 import type { ImageService } from '../services/image.service';
 import type { ImageMapper } from '../utils/image-mapper';
 import { requestLogger } from '../utils/logger';
-import { MAX_DESCRIPTION_LENGTH, parseErrorMessage, toHeaderValue } from '../utils/utils';
+import { MAX_DESCRIPTION_LENGTH, normalizeStackName, parseErrorMessage, toHeaderValue } from '../utils/utils';
 
 // The edge copy can live long, because every request checks visibility before using it. A browser's
 // copy cannot be taken back, so it expires within the hour.
@@ -130,7 +130,7 @@ export class ImageController {
     async updateImage(c: AppContext): Promise<Response> {
         const id = String(c.req.param('id'));
         const body: unknown = await c.req.json().catch(() => undefined);
-        const { description: rawDescription, hidden } = (body ?? {}) as { description?: unknown; hidden?: unknown };
+        const { description: rawDescription, hidden, stack: rawStack } = (body ?? {}) as { description?: unknown; hidden?: unknown; stack?: unknown };
         const description = typeof rawDescription === 'string' ? rawDescription.trim() : undefined;
         if (rawDescription !== undefined && (!description || description.length > MAX_DESCRIPTION_LENGTH)) {
             return c.json({ errorMessage: `A description must have 1 to ${MAX_DESCRIPTION_LENGTH} characters` }, 400);
@@ -138,12 +138,16 @@ export class ImageController {
         if (hidden !== undefined && typeof hidden !== 'boolean') {
             return c.json({ errorMessage: 'hidden must be true or false' }, 400);
         }
-        if (description === undefined && hidden === undefined) {
-            return c.json({ errorMessage: 'Send a description, hidden, or both' }, 400);
+        const stack = rawStack === null ? null : normalizeStackName(rawStack);
+        if (rawStack !== undefined && stack === undefined) {
+            return c.json({ errorMessage: 'stack must be a name, or null to take the image out of its stack' }, 400);
+        }
+        if (description === undefined && hidden === undefined && stack === undefined) {
+            return c.json({ errorMessage: 'Send a description, hidden or stack' }, 400);
         }
 
         try {
-            const image = await this.imageService.updateImage(c, id, { description, hidden });
+            const image = await this.imageService.updateImage(c, id, { description, hidden, stack });
             if (!image) {
                 return c.json({ errorMessage: `Image with id ${id} not found` }, 404);
             }

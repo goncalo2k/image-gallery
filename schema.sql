@@ -9,6 +9,7 @@ CREATE TABLE
     description TEXT NOT NULL,
     content_type TEXT,
     hidden INTEGER NOT NULL DEFAULT 0,
+    stack TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
 

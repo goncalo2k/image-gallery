@@ -254,7 +254,7 @@ export const openApiSpec: OpenAPIObject = {
       },
       patch: {
         tags: ['Images'],
-        summary: 'Change the description or visibility of an image',
+        summary: 'Change the description, visibility or stack of an image',
         parameters: [
           {
             name: 'id',
@@ -273,6 +273,7 @@ export const openApiSpec: OpenAPIObject = {
                 properties: {
                   description: { type: 'string', minLength: 1, maxLength: 1000 },
                   hidden: { type: 'boolean', description: 'Hidden images are only served to requests with the write key' },
+                  stack: { type: ['string', 'null'], maxLength: 60, description: 'Name of the group the image belongs to, or null for none' },
                 },
               },
             },

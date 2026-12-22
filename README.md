@@ -126,6 +126,7 @@ Specs mirror their source modules (e.g., `src/services/image.service.spec.ts`, `
 
 - `migrations/*.sql` changes an existing database without losing data. Run each file once with `npx wrangler d1 execute`, before deploying the code that needs it. `schema.sql` drops the table, so only use it on an empty database.
 - Hidden photos (`hidden = 1`) are left out of `GET /images` and answer 404 on `GET /images/:id`, unless the request carries the write key.
+- `stack` groups photos by name. `PATCH /images/:id` sets it, `null` clears it, and `GET /images` returns it.
 - `schema.sql` provisions the `Images` table with a unique `name` index, timestamps, and `content_type`, matching the SQL the service issues for pagination, audit logs, and deletes.
 - Reads call `ANALOGS_METADATA_DB` for counts/metadata while R2 supplies the binary + `httpMetadata.contentType`; responses stream files and stamp cache headers (`Cache-Control`, custom `ALT_HEADER_NAME`, deterministic `ETag`, `Accept-Ranges`).
 - Upload flows stage blobs in R2, optionally downscale before AI captioning, then enqueue metadata writes; failures trigger compensating deletes so R2 and D1 stay in sync.

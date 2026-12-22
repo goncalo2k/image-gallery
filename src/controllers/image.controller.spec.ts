@@ -247,6 +247,10 @@ describe('ImageController', () => {
     [{ description: ' Lisbon ' }, 200],
     [{}, 400],
     [{ hidden: 'yes' }, 400],
+    [{ stack: ' Trips ' }, 200],
+    [{ stack: null }, 200],
+    [{ stack: ' ' }, 400],
+    [{ stack: 3 }, 400],
     [{ description: ' ', hidden: true }, 400],
   ])('updates with %j: %i', async (body, status) => {
     const { service, mocks } = createServiceMock();
