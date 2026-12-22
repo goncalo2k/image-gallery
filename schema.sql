@@ -9,6 +9,11 @@ CREATE TABLE
     description TEXT NOT NULL,
     content_type TEXT,
     hidden INTEGER NOT NULL DEFAULT 0,
+    stack TEXT,
+    stack_position INTEGER,
+    rotation INTEGER NOT NULL DEFAULT 0,
+    taken_on TEXT,
+    location TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
 

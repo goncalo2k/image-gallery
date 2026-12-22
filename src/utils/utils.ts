@@ -7,6 +7,9 @@ export const JWT_HEADER = 'cf-access-jwt-assertion';
 export enum Environmnents { Prod = 'PROD', Staging = 'STAGING', Local = 'LOCAL' };
 
 export const MAX_DESCRIPTION_LENGTH = 1000;
+export const MAX_STACK_NAME_LENGTH = 60;
+export const MAX_LOCATION_LENGTH = 80;
+export const MAX_STACK_SIZE = 2000;
 export const BYTES_PER_MB = 1024 * 1024;
 export const ALLOWED_IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml', 'image/avif'] as const;
 export const ALLOWED_IMAGE_MIME_SET = new Set<string>(ALLOWED_IMAGE_MIME_TYPES);
@@ -28,6 +31,21 @@ export function isValidImageName(name: string | undefined | null): boolean {
 
 export function parseErrorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
+}
+
+// A stack is a named group of photos. It exists for as long as a photo carries its name.
+export function normalizeStackName(value: unknown): string | undefined {
+    if (typeof value !== 'string') { return undefined; }
+    return value.replace(/\s+/g, ' ').trim().slice(0, MAX_STACK_NAME_LENGTH) || undefined;
+}
+
+/** A date that may stop at the year or the month: 2019, 2019-06 or 2019-06-14. */
+export function isPartialDate(value: unknown): value is string {
+    if (typeof value !== 'string' || !/^[12]\d{3}(-\d{2}(-\d{2})?)?$/.test(value)) { return false; }
+    // Filled up to a full date. One that does not exist, such as 30 February, moves to another day.
+    const full = value + '-01-01'.slice(value.length - 4);
+    const date = new Date(`${full}T00:00:00Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(full);
 }
 
 // Descriptions are free text, but a header with a line break or a character such as an emoji is refused.

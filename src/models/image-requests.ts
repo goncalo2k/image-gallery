@@ -3,6 +3,7 @@ export interface ImageUploadFileRequest {
     name?: string;
     description?: string;
     hidden?: boolean;
+    stack?: string;
 }
 
 export interface ImageUploadUrlRequest {

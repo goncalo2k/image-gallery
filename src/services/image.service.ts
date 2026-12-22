@@ -2,13 +2,16 @@
 
 import type { AppContext } from "../app";
 import { hasValidWriteKey } from "../middleware/auth.middleware";
-import type { Image } from "../models/image";
+import type { Image, Rotation } from "../models/image";
 import type { ImageUploadFileRequest, ImageUploadUrlRequest } from "../models/image-requests";
 import type { DeleteResponse, ImageAuditLogsResponse, ImageListResponse, UploadResponse } from "../models/image-responses";
 import type { ImageMapper } from "../utils/image-mapper";
 import { allowedImageMimeTypesList, bufferToStream, BYTES_PER_MB, getPaginationParams, isAllowedImageContentType, isValidImageName, normalizeContentType, parseErrorMessage, parseHttpUrl } from "../utils/utils";
 
 
+
+const ROTATIONS: Rotation[] = [0, 90, 180, 270];
+const blobKey = (id: string, rotation: Rotation) => (rotation ? `${id}/r${rotation}` : id);
 
 const ALT_TEXT_MODEL = '@cf/google/gemma-4-26b-a4b-it';
 const ALT_TEXT_PROMPT = "Write alt text for this photo: one plain sentence, at most 25 words, describing what is visible. "
@@ -21,6 +24,10 @@ interface ChatCompletion {
 export interface ImageChanges {
     description?: string;
     hidden?: boolean;
+    stack?: string | null; // null takes the photo out of its stack
+    rotation?: Rotation;
+    takenOn?: string | null;
+    location?: string | null;
 }
 
 export class ImageService {
@@ -37,7 +44,7 @@ export class ImageService {
         const total = Number(countResponse?.total);
 
         const response = await c.env.ANALOGS_METADATA_DB.prepare(
-            `SELECT id, name, description, content_type, created_at, hidden FROM images${filter} ORDER BY created_at DESC LIMIT ? OFFSET ?`
+            `SELECT id, name, description, content_type, created_at, hidden, stack, stack_position, rotation, taken_on, location FROM images${filter} ORDER BY created_at DESC LIMIT ? OFFSET ?`
         ).bind(limit, offset).run();
 
         if (!response.results) {
@@ -50,13 +57,13 @@ export class ImageService {
     }
 
     // Undefined when there is no such image.
-    async isImageHidden(ANALOGS_METADATA_DB: D1Database, id: string): Promise<boolean | undefined> {
-        const row = await ANALOGS_METADATA_DB.prepare('SELECT hidden FROM images WHERE id = ? LIMIT 1').bind(id).first();
-        return row ? row.hidden === 1 : undefined;
+    async getImageState(ANALOGS_METADATA_DB: D1Database, id: string): Promise<{ hidden: boolean, rotation: Rotation } | undefined> {
+        const row = await ANALOGS_METADATA_DB.prepare('SELECT hidden, rotation FROM images WHERE id = ? LIMIT 1').bind(id).first();
+        return row ? { hidden: row.hidden === 1, rotation: (row.rotation ?? 0) as Rotation } : undefined;
     }
 
-    async getImageById(ANALOGS_BUCKET: R2Bucket, ANALOGS_METADATA_DB: D1Database, id: string): Promise<Image | undefined> {
-        const object = await ANALOGS_BUCKET.get(id);
+    async getImageById(ANALOGS_BUCKET: R2Bucket, ANALOGS_METADATA_DB: D1Database, id: string, rotation: Rotation = 0): Promise<Image | undefined> {
+        const object = await ANALOGS_BUCKET.get(blobKey(id, rotation));
 
         if (!object) {
             return undefined;
@@ -194,7 +201,7 @@ export class ImageService {
         const { offset, limit } = getPaginationParams(c);
 
         const metadataPromise = c.env.ANALOGS_METADATA_DB.prepare(
-            'SELECT id, name, description, content_type, created_at, hidden FROM images ORDER BY created_at DESC LIMIT ? OFFSET ?'
+            'SELECT id, name, description, content_type, created_at, hidden, stack, stack_position, rotation, taken_on, location FROM images ORDER BY created_at DESC LIMIT ? OFFSET ?'
         ).bind(limit, offset).run();
 
         const countPromise = c.env.ANALOGS_METADATA_DB.prepare(
@@ -235,11 +242,41 @@ export class ImageService {
     }
 
     async updateImage(c: AppContext, id: string, changes: ImageChanges): Promise<Partial<Image> | undefined> {
+        // Before the row changes, so it never points at a turned copy that does not exist.
+        if (changes.rotation && !await this.storeRotated(c.env, id, changes.rotation)) {
+            return undefined;
+        }
+
+        const { stack } = changes;
+        // Undefined leaves a column alone, null empties it.
+        const columns: [string, string | number | null | undefined][] = [
+            ['description', changes.description],
+            ['hidden', changes.hidden === undefined ? undefined : Number(changes.hidden)],
+            ['stack', stack],
+            ['rotation', changes.rotation],
+            ['taken_on', changes.takenOn],
+            ['location', changes.location],
+        ];
+        const set = columns.flatMap(([column, value]) => (value === undefined ? [] : [{ sql: `${column} = ?`, value }]));
+        // A place in one stack means nothing in another.
+        if (stack !== undefined) { set.push({ sql: 'stack_position = CASE WHEN stack IS ? THEN stack_position END', value: stack }); }
+
         const row = await c.env.ANALOGS_METADATA_DB.prepare(
-            'UPDATE images SET description = COALESCE(?, description), hidden = COALESCE(?, hidden) WHERE id = ? RETURNING id, name, description, content_type, created_at, hidden'
-        ).bind(changes.description ?? null, changes.hidden === undefined ? null : Number(changes.hidden), id).first();
+            `UPDATE images SET ${set.map(({ sql }) => sql).join(', ')} WHERE id = ?
+             RETURNING id, name, description, content_type, created_at, hidden, stack, stack_position, rotation, taken_on, location`
+        ).bind(...set.map(({ value }) => value), id).first();
 
         return row ? this.mapperService.mapRowToPartialImage(row) : undefined;
+    }
+
+    // Written in one statement, so a stack is never left half in the old order. Returns how many photos it placed.
+    async orderStack(c: AppContext, stack: string, ids: string[]): Promise<number> {
+        const result = await c.env.ANALOGS_METADATA_DB.prepare(
+            `UPDATE images SET stack_position = (SELECT key FROM json_each(?1) WHERE value = images.id)
+             WHERE stack = ?2 AND id IN (SELECT value FROM json_each(?1))`
+        ).bind(JSON.stringify(ids), stack).run();
+
+        return result.meta.changes;
     }
 
     async deleteImage(c: AppContext, id: string): Promise<DeleteResponse> {
@@ -309,8 +346,8 @@ export class ImageService {
     }
 
     private async uploadImageMetadata(ANALOGS_METADATA_DB: D1Database, image: Image): Promise<boolean> {
-        const result = await ANALOGS_METADATA_DB.prepare("INSERT INTO images (id, name, description, content_type, hidden) VALUES (?, ?, ?, ?, ?)")
-            .bind(image.id, image.name, image.description, image.contentType, image.hidden ? 1 : 0)
+        const result = await ANALOGS_METADATA_DB.prepare("INSERT INTO images (id, name, description, content_type, hidden, stack) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(image.id, image.name, image.description, image.contentType, image.hidden ? 1 : 0, image.stack ?? null)
             .run();
         if (!result.success || result.meta.rows_written === 0) {
             throw Error('Insert query to D1 failed');
@@ -341,7 +378,25 @@ export class ImageService {
     }
 
     private async deleteImageBlob(ANALOGS_BUCKET: R2Bucket, id: string): Promise<void> {
-        await ANALOGS_BUCKET.delete(id);
+        await ANALOGS_BUCKET.delete(ROTATIONS.map((rotation) => blobKey(id, rotation)));
+    }
+
+    // The original stays as uploaded, so every turn starts from it and loses no quality to earlier ones.
+    private async storeRotated(env: AppContext['env'], id: string, rotation: Exclude<Rotation, 0>): Promise<boolean> {
+        const key = blobKey(id, rotation);
+        if (await env.ANALOGS_BUCKET.head(key)) { return true; }
+
+        const original = await env.ANALOGS_BUCKET.get(id);
+        const contentType = original?.httpMetadata?.contentType;
+        if (!original || !contentType) { return false; }
+
+        const turned = await env.IMAGES
+            .input(bufferToStream(await original.arrayBuffer()))
+            .transform({ rotate: rotation })
+            .output({ format: contentType as ImageOutputOptions['format'], quality: 90 });
+        // R2 needs to know the length, which the transformed stream does not carry.
+        await env.ANALOGS_BUCKET.put(key, await turned.response().arrayBuffer(), { httpMetadata: { contentType } });
+        return true;
     }
 
     private async generateImageAltText(AI_WORKER: Ai, IMAGES: ImagesBinding, fileBuffer: ArrayBuffer, contentType: string): Promise<string> {

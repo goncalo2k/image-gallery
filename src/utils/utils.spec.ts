@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { AppContext } from '../app';
-import { getPaginationParams, isValidImageName, parseCsv, toHeaderValue } from './utils';
+import { getPaginationParams, isPartialDate, isValidImageName, parseCsv, toHeaderValue } from './utils';
 
 const createContext = (params: Record<string, string | undefined>): AppContext => {
   return {
@@ -57,5 +57,14 @@ describe('toHeaderValue', () => {
     const value = toHeaderValue('Gonçalo\n na praia 🌊');
     expect(value).toBe('Gonçalo na praia ?');
     expect(() => new Headers({ alt: value })).not.toThrow();
+  });
+});
+
+describe('isPartialDate', () => {
+  it.each(['1999', '2019-06', '2019-06-14', '2024-02-29'])('accepts %s', (value) => {
+    expect(isPartialDate(value)).toBe(true);
+  });
+  it.each(['', '19', '0999', '2019-13', '2019-00', '2023-02-29', '2019-6', '2019-06-31', '2019-06-14T10:00', 2019, null])('refuses %s', (value) => {
+    expect(isPartialDate(value)).toBe(false);
   });
 });

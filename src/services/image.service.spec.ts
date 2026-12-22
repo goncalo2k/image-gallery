@@ -424,7 +424,7 @@ describe('ImageService AI integration', () => {
 
     expect(result.status).toBe(202);
     expect(result.data?.description).toBe('');
-    expect(bindSpy).toHaveBeenLastCalledWith(expect.any(String), 'a.jpg', '', 'image/jpeg', 0);
+    expect(bindSpy).toHaveBeenLastCalledWith(expect.any(String), 'a.jpg', '', 'image/jpeg', 0, null);
   });
 
   it('falls back to the original buffer if resizing fails', async () => {
