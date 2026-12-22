@@ -1,8 +1,20 @@
 import type { AppContext } from '../app';
+import { hasValidWriteKey } from '../middleware/auth.middleware';
 import type { ImageService } from '../services/image.service';
 import type { ImageMapper } from '../utils/image-mapper';
 import { requestLogger } from '../utils/logger';
 import { MAX_DESCRIPTION_LENGTH, parseErrorMessage, toHeaderValue } from '../utils/utils';
+
+// The edge copy can live long, because every request checks visibility before using it. A browser's
+// copy cannot be taken back, so it expires within the hour.
+const EDGE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+const PUBLIC_CACHE_CONTROL = 'public, max-age=3600';
+
+function withCacheControl(response: Response, value: string): Response {
+    const copy = new Response(response.body, response);
+    copy.headers.set('Cache-Control', value);
+    return copy;
+}
 
 export class ImageController {
     constructor(private imageService: ImageService, private mapperService: ImageMapper,) { }
@@ -32,10 +44,20 @@ export class ImageController {
     }
 
     async getImage(c: AppContext): Promise<Response> {
-        const match = await caches.default.match(c.req.raw.url);
-        if (match) { return match; }
         const id = String(c.req.param('id'));
         try {
+            // Checked before the cache, so hiding a photo also closes the copies cached at every location.
+            const hidden = await this.imageService.isImageHidden(c.env.ANALOGS_METADATA_DB, id);
+            if (hidden === undefined || (hidden && !await hasValidWriteKey(c))) {
+                return c.json({ errorMessage: `Image with id ${id} not found` }, 404);
+            }
+
+            const match = hidden ? undefined : await caches.default.match(c.req.raw.url);
+            if (match) {
+                console.info(`Matched GET request for ${id}`)
+                return withCacheControl(match, PUBLIC_CACHE_CONTROL);
+            }
+
             const image = await this.imageService.getImageById(c.env.ANALOGS_BUCKET, c.env.ANALOGS_METADATA_DB, id);
             if (!image) {
                 return c.json({ errorMessage: `Image with id ${id} not found` }, 404);
@@ -49,11 +71,13 @@ export class ImageController {
                 headers: {
                     'Content-Type': image.contentType,
                     [headerName]: toHeaderValue(image.description),
-                    'Cache-Control': 'public, max-age=31536000, immutable',
+                    'Cache-Control': hidden ? 'private, no-store' : EDGE_CACHE_CONTROL,
                     'ETag': `"${id}-${image.createdAt}"`,
                     'Accept-Ranges': 'bytes'
                 },
             });
+            if (hidden) { return response; }
+
             try {
                 c.executionCtx.waitUntil(
                     caches.default.put(c.req.raw.url, response.clone()).catch((cacheError: unknown) => {
@@ -64,7 +88,7 @@ export class ImageController {
                 console.warn('Failed to cache image:', cacheError);
             }
 
-            return response;
+            return withCacheControl(response, PUBLIC_CACHE_CONTROL);
         } catch (error: unknown) {
             const logger = requestLogger(c);
             const errorMessage = parseErrorMessage(error);
@@ -106,14 +130,20 @@ export class ImageController {
     async updateImage(c: AppContext): Promise<Response> {
         const id = String(c.req.param('id'));
         const body: unknown = await c.req.json().catch(() => undefined);
-        const value = (body as { description?: unknown } | undefined)?.description;
-        const description = typeof value === 'string' ? value.trim() : '';
-        if (!description || description.length > MAX_DESCRIPTION_LENGTH) {
-            return c.json({ errorMessage: `A description of 1 to ${MAX_DESCRIPTION_LENGTH} characters is required` }, 400);
+        const { description: rawDescription, hidden } = (body ?? {}) as { description?: unknown; hidden?: unknown };
+        const description = typeof rawDescription === 'string' ? rawDescription.trim() : undefined;
+        if (rawDescription !== undefined && (!description || description.length > MAX_DESCRIPTION_LENGTH)) {
+            return c.json({ errorMessage: `A description must have 1 to ${MAX_DESCRIPTION_LENGTH} characters` }, 400);
+        }
+        if (hidden !== undefined && typeof hidden !== 'boolean') {
+            return c.json({ errorMessage: 'hidden must be true or false' }, 400);
+        }
+        if (description === undefined && hidden === undefined) {
+            return c.json({ errorMessage: 'Send a description, hidden, or both' }, 400);
         }
 
         try {
-            const image = await this.imageService.updateImageDescription(c, id, description);
+            const image = await this.imageService.updateImage(c, id, { description, hidden });
             if (!image) {
                 return c.json({ errorMessage: `Image with id ${id} not found` }, 404);
             }

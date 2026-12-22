@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unnecessary-condition */
 
 import type { AppContext } from "../app";
+import { hasValidWriteKey } from "../middleware/auth.middleware";
 import type { Image } from "../models/image";
 import type { ImageUploadFileRequest, ImageUploadUrlRequest } from "../models/image-requests";
 import type { DeleteResponse, ImageAuditLogsResponse, ImageListResponse, UploadResponse } from "../models/image-responses";
@@ -17,18 +18,26 @@ interface ChatCompletion {
     choices?: { message?: { content?: string | null } }[];
 }
 
+export interface ImageChanges {
+    description?: string;
+    hidden?: boolean;
+}
+
 export class ImageService {
     constructor(private mapperService: ImageMapper) { }
 
     async getImagesMetadata(c: AppContext): Promise<ImageListResponse> {
         const { offset, limit } = getPaginationParams(c);
 
-        const countResponse = await c.env.ANALOGS_METADATA_DB.prepare('SELECT COUNT(*) as total FROM images').first();
+        // Only the backoffice, which holds the write key, gets to know that hidden photos exist.
+        const filter = await hasValidWriteKey(c) ? '' : ' WHERE hidden = 0';
+
+        const countResponse = await c.env.ANALOGS_METADATA_DB.prepare(`SELECT COUNT(*) as total FROM images${filter}`).first();
 
         const total = Number(countResponse?.total);
 
         const response = await c.env.ANALOGS_METADATA_DB.prepare(
-            'SELECT id, name, description, content_type, created_at FROM images ORDER BY created_at DESC LIMIT ? OFFSET ?'
+            `SELECT id, name, description, content_type, created_at, hidden FROM images${filter} ORDER BY created_at DESC LIMIT ? OFFSET ?`
         ).bind(limit, offset).run();
 
         if (!response.results) {
@@ -38,6 +47,12 @@ export class ImageService {
         const results: Partial<Image>[] = response.results.map((row) => this.mapperService.mapRowToPartialImage(row));
 
         return { data: results, count: results.length, offset, limit, total };
+    }
+
+    // Undefined when there is no such image.
+    async isImageHidden(ANALOGS_METADATA_DB: D1Database, id: string): Promise<boolean | undefined> {
+        const row = await ANALOGS_METADATA_DB.prepare('SELECT hidden FROM images WHERE id = ? LIMIT 1').bind(id).first();
+        return row ? row.hidden === 1 : undefined;
     }
 
     async getImageById(ANALOGS_BUCKET: R2Bucket, ANALOGS_METADATA_DB: D1Database, id: string): Promise<Image | undefined> {
@@ -179,7 +194,7 @@ export class ImageService {
         const { offset, limit } = getPaginationParams(c);
 
         const metadataPromise = c.env.ANALOGS_METADATA_DB.prepare(
-            'SELECT id, name, description, content_type, created_at FROM images ORDER BY created_at DESC LIMIT ? OFFSET ?'
+            'SELECT id, name, description, content_type, created_at, hidden FROM images ORDER BY created_at DESC LIMIT ? OFFSET ?'
         ).bind(limit, offset).run();
 
         const countPromise = c.env.ANALOGS_METADATA_DB.prepare(
@@ -219,10 +234,10 @@ export class ImageService {
         };
     }
 
-    async updateImageDescription(c: AppContext, id: string, description: string): Promise<Partial<Image> | undefined> {
+    async updateImage(c: AppContext, id: string, changes: ImageChanges): Promise<Partial<Image> | undefined> {
         const row = await c.env.ANALOGS_METADATA_DB.prepare(
-            'UPDATE images SET description = ? WHERE id = ? RETURNING id, name, description, content_type, created_at'
-        ).bind(description, id).first();
+            'UPDATE images SET description = COALESCE(?, description), hidden = COALESCE(?, hidden) WHERE id = ? RETURNING id, name, description, content_type, created_at, hidden'
+        ).bind(changes.description ?? null, changes.hidden === undefined ? null : Number(changes.hidden), id).first();
 
         return row ? this.mapperService.mapRowToPartialImage(row) : undefined;
     }
@@ -294,8 +309,8 @@ export class ImageService {
     }
 
     private async uploadImageMetadata(ANALOGS_METADATA_DB: D1Database, image: Image): Promise<boolean> {
-        const result = await ANALOGS_METADATA_DB.prepare("INSERT INTO images (id, name, description, content_type) VALUES (?, ?, ?, ?)")
-            .bind(image.id, image.name, image.description, image.contentType)
+        const result = await ANALOGS_METADATA_DB.prepare("INSERT INTO images (id, name, description, content_type, hidden) VALUES (?, ?, ?, ?, ?)")
+            .bind(image.id, image.name, image.description, image.contentType, image.hidden ? 1 : 0)
             .run();
         if (!result.success || result.meta.rows_written === 0) {
             throw Error('Insert query to D1 failed');

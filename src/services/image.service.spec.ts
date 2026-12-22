@@ -12,13 +12,15 @@ const mapper = new ImageMapper();
 
 type QueryParams = Record<string, string>;
 
-const createMockContext = (options: { query?: QueryParams; db: D1Database }): AppContext => {
+const createMockContext = (options: { query?: QueryParams; db: D1Database; authorization?: string }): AppContext => {
   const query = options.query ?? {};
   return {
     req: {
       query: (key: string) => query[key],
+      header: () => options.authorization,
     },
     env: {
+      WRITE_API_KEY: 'write-key',
       ANALOGS_METADATA_DB: options.db,
     },
   } as unknown as AppContext;
@@ -101,6 +103,19 @@ afterEach(() => {
 });
 
 describe('ImageService.getImagesMetadata', () => {
+  it.each([
+    [undefined, true],
+    ['Bearer wrong', true],
+    ['Bearer write-key', false],
+  ])('with authorization %s, leaves hidden photos out: %s', async (authorization, filtered) => {
+    const db = createDatabaseMock([]);
+    await new ImageService(mapper).getImagesMetadata(createMockContext({ db, authorization }));
+
+    const statements = (db.prepare as ReturnType<typeof vi.fn>).mock.calls.map(([sql]) => String(sql));
+    expect(statements).toHaveLength(2);
+    statements.forEach((sql) => { expect(sql.includes('WHERE hidden = 0')).toBe(filtered); });
+  });
+
   it('returns metadata with pagination info', async () => {
     const row = {
       name: faker.string.uuid(),
@@ -409,7 +424,7 @@ describe('ImageService AI integration', () => {
 
     expect(result.status).toBe(202);
     expect(result.data?.description).toBe('');
-    expect(bindSpy).toHaveBeenLastCalledWith(expect.any(String), 'a.jpg', '', 'image/jpeg');
+    expect(bindSpy).toHaveBeenLastCalledWith(expect.any(String), 'a.jpg', '', 'image/jpeg', 0);
   });
 
   it('falls back to the original buffer if resizing fails', async () => {
