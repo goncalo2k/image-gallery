@@ -13,6 +13,7 @@ export class ImageMapper {
             createdAt: row.created_at,
             hidden: row.hidden === 1,
             stack: row.stack ?? undefined,
+            stackPosition: row.stack_position ?? undefined,
             rotation: row.rotation ?? 0,
         } as Partial<Image>
     }

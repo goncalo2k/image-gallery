@@ -33,6 +33,7 @@ const createServiceMock = () => {
     getImageById: vi.fn(),
     getImageState: vi.fn().mockResolvedValue({ hidden: false, rotation: 0 }),
     updateImage: vi.fn(),
+    orderStack: vi.fn().mockResolvedValue(2),
     uploadImage: vi.fn(),
     uploadExternalImage: vi.fn(),
     deleteImage: vi.fn(),
@@ -278,6 +279,20 @@ describe('ImageController', () => {
     });
 
     const response = await new ImageController(service, createMapperMock().mapper).updateImage(ctx);
+    expect(response.status).toBe(status);
+  });
+
+  it.each([
+    [{ stack: 'Trips', ids: ['a', 'b'] }, 200],
+    [{ stack: 'Trips', ids: ['a', 'a'] }, 400],
+    [{ stack: 'Trips', ids: [] }, 400],
+    [{ stack: 'Trips', ids: ['a', 1] }, 400],
+    [{ ids: ['a'] }, 400],
+  ])('orders a stack with %j: %i', async (body, status) => {
+    const { service } = createServiceMock();
+    const { ctx } = createContext({ req: { json: vi.fn().mockResolvedValue(body) } as unknown as AppContext['req'] });
+
+    const response = await new ImageController(service, createMapperMock().mapper).orderStack(ctx);
     expect(response.status).toBe(status);
   });
 

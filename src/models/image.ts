@@ -9,6 +9,8 @@ export interface Image {
     contentType: string;
     hidden?: boolean;
     stack?: string;
+    /** Place within the stack, from 0. Unset until the stack is put in order. */
+    stackPosition?: number;
     rotation?: Rotation;
     file: File;
 }

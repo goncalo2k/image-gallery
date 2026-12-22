@@ -225,6 +225,32 @@ export const openApiSpec: OpenAPIObject = {
         },
       },
     },
+    '/images/order': {
+      put: {
+        tags: ['Images'],
+        summary: 'Put the images of a stack in order',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['stack', 'ids'],
+                properties: {
+                  stack: { type: 'string', maxLength: 60 },
+                  ids: { type: 'array', items: { type: 'string' }, uniqueItems: true, minItems: 1, description: 'Image ids, first one first' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'How many images were placed' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '500': { $ref: '#/components/responses/ServerError' },
+        },
+      },
+    },
     '/images/{id}': {
       get: {
         tags: ['Images'],

@@ -8,6 +8,7 @@ export enum Environmnents { Prod = 'PROD', Staging = 'STAGING', Local = 'LOCAL' 
 
 export const MAX_DESCRIPTION_LENGTH = 1000;
 export const MAX_STACK_NAME_LENGTH = 60;
+export const MAX_STACK_SIZE = 2000;
 export const BYTES_PER_MB = 1024 * 1024;
 export const ALLOWED_IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml', 'image/avif'] as const;
 export const ALLOWED_IMAGE_MIME_SET = new Set<string>(ALLOWED_IMAGE_MIME_TYPES);

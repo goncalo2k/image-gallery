@@ -42,7 +42,7 @@ export class ImageService {
         const total = Number(countResponse?.total);
 
         const response = await c.env.ANALOGS_METADATA_DB.prepare(
-            `SELECT id, name, description, content_type, created_at, hidden, stack, rotation FROM images${filter} ORDER BY created_at DESC LIMIT ? OFFSET ?`
+            `SELECT id, name, description, content_type, created_at, hidden, stack, stack_position, rotation FROM images${filter} ORDER BY created_at DESC LIMIT ? OFFSET ?`
         ).bind(limit, offset).run();
 
         if (!response.results) {
@@ -199,7 +199,7 @@ export class ImageService {
         const { offset, limit } = getPaginationParams(c);
 
         const metadataPromise = c.env.ANALOGS_METADATA_DB.prepare(
-            'SELECT id, name, description, content_type, created_at, hidden, stack, rotation FROM images ORDER BY created_at DESC LIMIT ? OFFSET ?'
+            'SELECT id, name, description, content_type, created_at, hidden, stack, stack_position, rotation FROM images ORDER BY created_at DESC LIMIT ? OFFSET ?'
         ).bind(limit, offset).run();
 
         const countPromise = c.env.ANALOGS_METADATA_DB.prepare(
@@ -246,8 +246,9 @@ export class ImageService {
         }
 
         const row = await c.env.ANALOGS_METADATA_DB.prepare(
-            `UPDATE images SET description = COALESCE(?, description), hidden = COALESCE(?, hidden), stack = CASE WHEN ? THEN ? ELSE stack END, rotation = COALESCE(?, rotation)
-             WHERE id = ? RETURNING id, name, description, content_type, created_at, hidden, stack, rotation`
+            `UPDATE images SET description = COALESCE(?1, description), hidden = COALESCE(?2, hidden), stack = CASE WHEN ?3 THEN ?4 ELSE stack END,
+                stack_position = CASE WHEN ?3 AND stack IS NOT ?4 THEN NULL ELSE stack_position END, rotation = COALESCE(?5, rotation)
+             WHERE id = ?6 RETURNING id, name, description, content_type, created_at, hidden, stack, stack_position, rotation`
         ).bind(
             changes.description ?? null,
             changes.hidden === undefined ? null : Number(changes.hidden),
@@ -258,6 +259,16 @@ export class ImageService {
         ).first();
 
         return row ? this.mapperService.mapRowToPartialImage(row) : undefined;
+    }
+
+    // Written in one statement, so a stack is never left half in the old order. Returns how many photos it placed.
+    async orderStack(c: AppContext, stack: string, ids: string[]): Promise<number> {
+        const result = await c.env.ANALOGS_METADATA_DB.prepare(
+            `UPDATE images SET stack_position = (SELECT key FROM json_each(?1) WHERE value = images.id)
+             WHERE stack = ?2 AND id IN (SELECT value FROM json_each(?1))`
+        ).bind(JSON.stringify(ids), stack).run();
+
+        return result.meta.changes;
     }
 
     async deleteImage(c: AppContext, id: string): Promise<DeleteResponse> {

@@ -3,7 +3,7 @@ import { hasValidWriteKey } from '../middleware/auth.middleware';
 import type { ImageService } from '../services/image.service';
 import type { ImageMapper } from '../utils/image-mapper';
 import { requestLogger } from '../utils/logger';
-import { MAX_DESCRIPTION_LENGTH, normalizeStackName, parseErrorMessage, toHeaderValue } from '../utils/utils';
+import { MAX_DESCRIPTION_LENGTH, MAX_STACK_SIZE, normalizeStackName, parseErrorMessage, toHeaderValue } from '../utils/utils';
 
 // The edge copy can live long, because every request checks visibility before using it. A browser's
 // copy cannot be taken back, so it expires within the hour.
@@ -164,6 +164,24 @@ export class ImageController {
             const logger = requestLogger(c);
             logger.error(`Failed to update image with id ${id}: ${parseErrorMessage(error)}`);
             return c.json({ errorMessage: 'Failed to update image.' }, 500)
+        }
+    }
+
+    async orderStack(c: AppContext): Promise<Response> {
+        const body: unknown = await c.req.json().catch(() => undefined);
+        const { stack: rawStack, ids } = (body ?? {}) as { stack?: unknown; ids?: unknown };
+        const stack = normalizeStackName(rawStack);
+        const isIdList = Array.isArray(ids) && ids.length > 0 && ids.length <= MAX_STACK_SIZE && ids.every((id) => typeof id === 'string');
+        if (!stack || !isIdList || new Set(ids).size !== ids.length) {
+            return c.json({ errorMessage: `Send a stack and its image ids in order, each once and at most ${MAX_STACK_SIZE}` }, 400);
+        }
+
+        try {
+            const placed = await this.imageService.orderStack(c, stack, ids);
+            return placed > 0 ? c.json({ count: placed }, 200) : c.json({ errorMessage: 'No such images in this stack' }, 404);
+        } catch (error: unknown) {
+            requestLogger(c).error(`Failed to order stack: ${parseErrorMessage(error)}`);
+            return c.json({ errorMessage: 'Failed to order the stack.' }, 500)
         }
     }
 
