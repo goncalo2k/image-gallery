@@ -269,6 +269,11 @@ describe('ImageController', () => {
     [{ rotation: 0 }, 200],
     [{ rotation: 270 }, 200],
     [{ rotation: 45 }, 400],
+    [{ takenOn: '2019-06', location: ' Lisbon ' }, 200],
+    [{ takenOn: null, location: null }, 200],
+    [{ takenOn: 'June 2019' }, 400],
+    [{ location: ' ' }, 400],
+    [{ location: 3 }, 400],
     [{ rotation: '90' }, 400],
     [{ description: ' ', hidden: true }, 400],
   ])('updates with %j: %i', async (body, status) => {

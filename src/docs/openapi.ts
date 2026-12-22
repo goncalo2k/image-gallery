@@ -280,7 +280,7 @@ export const openApiSpec: OpenAPIObject = {
       },
       patch: {
         tags: ['Images'],
-        summary: 'Change the description, visibility, stack or rotation of an image',
+        summary: 'Change the details of an image',
         parameters: [
           {
             name: 'id',
@@ -301,6 +301,8 @@ export const openApiSpec: OpenAPIObject = {
                   hidden: { type: 'boolean', description: 'Hidden images are only served to requests with the write key' },
                   stack: { type: ['string', 'null'], maxLength: 60, description: 'Name of the group the image belongs to, or null for none' },
                   rotation: { type: 'integer', enum: [0, 90, 180, 270], description: 'Degrees clockwise from the uploaded file' },
+                  takenOn: { type: ['string', 'null'], example: '2019-06', description: 'When it was taken: a year, month or day, or null for unknown' },
+                  location: { type: ['string', 'null'], maxLength: 80, description: 'A place name, or null for none' },
                 },
               },
             },

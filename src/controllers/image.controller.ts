@@ -1,9 +1,9 @@
 import type { AppContext } from '../app';
 import { hasValidWriteKey } from '../middleware/auth.middleware';
-import type { ImageService } from '../services/image.service';
+import type { ImageChanges, ImageService } from '../services/image.service';
 import type { ImageMapper } from '../utils/image-mapper';
 import { requestLogger } from '../utils/logger';
-import { MAX_DESCRIPTION_LENGTH, MAX_STACK_SIZE, normalizeStackName, parseErrorMessage, toHeaderValue } from '../utils/utils';
+import { isPartialDate, MAX_DESCRIPTION_LENGTH, MAX_LOCATION_LENGTH, MAX_STACK_SIZE, normalizeStackName, parseErrorMessage, toHeaderValue } from '../utils/utils';
 
 // The edge copy can live long, because every request checks visibility before using it. A browser's
 // copy cannot be taken back, so it expires within the hour.
@@ -135,7 +135,7 @@ export class ImageController {
     async updateImage(c: AppContext): Promise<Response> {
         const id = String(c.req.param('id'));
         const body: unknown = await c.req.json().catch(() => undefined);
-        const { description: rawDescription, hidden, stack: rawStack, rotation } = (body ?? {}) as { description?: unknown; hidden?: unknown; stack?: unknown; rotation?: unknown };
+        const { description: rawDescription, hidden, stack: rawStack, rotation, takenOn, location: rawLocation } = (body ?? {}) as Record<string, unknown>;
         const description = typeof rawDescription === 'string' ? rawDescription.trim() : undefined;
         if (rawDescription !== undefined && (!description || description.length > MAX_DESCRIPTION_LENGTH)) {
             return c.json({ errorMessage: `A description must have 1 to ${MAX_DESCRIPTION_LENGTH} characters` }, 400);
@@ -150,12 +150,20 @@ export class ImageController {
         if (rotation !== undefined && rotation !== 0 && rotation !== 90 && rotation !== 180 && rotation !== 270) {
             return c.json({ errorMessage: 'rotation must be 0, 90, 180 or 270' }, 400);
         }
-        if (description === undefined && hidden === undefined && stack === undefined && rotation === undefined) {
-            return c.json({ errorMessage: 'Send a description, hidden, stack or rotation' }, 400);
+        if (takenOn !== undefined && takenOn !== null && !isPartialDate(takenOn)) {
+            return c.json({ errorMessage: 'takenOn must be a year, month or day such as 2019, 2019-06 or 2019-06-14, or null for none' }, 400);
+        }
+        const location = typeof rawLocation === 'string' ? rawLocation.replace(/\s+/g, ' ').trim() : rawLocation;
+        if (location !== undefined && location !== null && (typeof location !== 'string' || !location || location.length > MAX_LOCATION_LENGTH)) {
+            return c.json({ errorMessage: `location must have 1 to ${MAX_LOCATION_LENGTH} characters, or be null for none` }, 400);
+        }
+        const changes: ImageChanges = { description, hidden, stack, rotation, takenOn, location };
+        if (Object.values(changes).every((value) => value === undefined)) {
+            return c.json({ errorMessage: `Send at least one of ${Object.keys(changes).join(', ')}` }, 400);
         }
 
         try {
-            const image = await this.imageService.updateImage(c, id, { description, hidden, stack, rotation });
+            const image = await this.imageService.updateImage(c, id, changes);
             if (!image) {
                 return c.json({ errorMessage: `Image with id ${id} not found` }, 404);
             }

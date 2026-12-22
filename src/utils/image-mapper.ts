@@ -15,6 +15,8 @@ export class ImageMapper {
             stack: row.stack ?? undefined,
             stackPosition: row.stack_position ?? undefined,
             rotation: row.rotation ?? 0,
+            takenOn: row.taken_on ?? undefined,
+            location: row.location ?? undefined,
         } as Partial<Image>
     }
     mapFormDataToImageUploadFileRequest(formData: FormData): ImageUploadFileRequest {

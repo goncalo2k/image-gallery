@@ -26,6 +26,8 @@ export interface ImageChanges {
     hidden?: boolean;
     stack?: string | null; // null takes the photo out of its stack
     rotation?: Rotation;
+    takenOn?: string | null;
+    location?: string | null;
 }
 
 export class ImageService {
@@ -42,7 +44,7 @@ export class ImageService {
         const total = Number(countResponse?.total);
 
         const response = await c.env.ANALOGS_METADATA_DB.prepare(
-            `SELECT id, name, description, content_type, created_at, hidden, stack, stack_position, rotation FROM images${filter} ORDER BY created_at DESC LIMIT ? OFFSET ?`
+            `SELECT id, name, description, content_type, created_at, hidden, stack, stack_position, rotation, taken_on, location FROM images${filter} ORDER BY created_at DESC LIMIT ? OFFSET ?`
         ).bind(limit, offset).run();
 
         if (!response.results) {
@@ -199,7 +201,7 @@ export class ImageService {
         const { offset, limit } = getPaginationParams(c);
 
         const metadataPromise = c.env.ANALOGS_METADATA_DB.prepare(
-            'SELECT id, name, description, content_type, created_at, hidden, stack, stack_position, rotation FROM images ORDER BY created_at DESC LIMIT ? OFFSET ?'
+            'SELECT id, name, description, content_type, created_at, hidden, stack, stack_position, rotation, taken_on, location FROM images ORDER BY created_at DESC LIMIT ? OFFSET ?'
         ).bind(limit, offset).run();
 
         const countPromise = c.env.ANALOGS_METADATA_DB.prepare(
@@ -245,18 +247,24 @@ export class ImageService {
             return undefined;
         }
 
+        const { stack } = changes;
+        // Undefined leaves a column alone, null empties it.
+        const columns: [string, string | number | null | undefined][] = [
+            ['description', changes.description],
+            ['hidden', changes.hidden === undefined ? undefined : Number(changes.hidden)],
+            ['stack', stack],
+            ['rotation', changes.rotation],
+            ['taken_on', changes.takenOn],
+            ['location', changes.location],
+        ];
+        const set = columns.flatMap(([column, value]) => (value === undefined ? [] : [{ sql: `${column} = ?`, value }]));
+        // A place in one stack means nothing in another.
+        if (stack !== undefined) { set.push({ sql: 'stack_position = CASE WHEN stack IS ? THEN stack_position END', value: stack }); }
+
         const row = await c.env.ANALOGS_METADATA_DB.prepare(
-            `UPDATE images SET description = COALESCE(?1, description), hidden = COALESCE(?2, hidden), stack = CASE WHEN ?3 THEN ?4 ELSE stack END,
-                stack_position = CASE WHEN ?3 AND stack IS NOT ?4 THEN NULL ELSE stack_position END, rotation = COALESCE(?5, rotation)
-             WHERE id = ?6 RETURNING id, name, description, content_type, created_at, hidden, stack, stack_position, rotation`
-        ).bind(
-            changes.description ?? null,
-            changes.hidden === undefined ? null : Number(changes.hidden),
-            changes.stack === undefined ? 0 : 1,
-            changes.stack ?? null,
-            changes.rotation ?? null,
-            id,
-        ).first();
+            `UPDATE images SET ${set.map(({ sql }) => sql).join(', ')} WHERE id = ?
+             RETURNING id, name, description, content_type, created_at, hidden, stack, stack_position, rotation, taken_on, location`
+        ).bind(...set.map(({ value }) => value), id).first();
 
         return row ? this.mapperService.mapRowToPartialImage(row) : undefined;
     }

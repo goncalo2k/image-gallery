@@ -12,5 +12,9 @@ export interface Image {
     /** Place within the stack, from 0. Unset until the stack is put in order. */
     stackPosition?: number;
     rotation?: Rotation;
+    /** When the photo was taken, as exactly as is known: 2019, 2019-06 or 2019-06-14. */
+    takenOn?: string;
+    /** A place name, such as Lisbon. */
+    location?: string;
     file: File;
 }
