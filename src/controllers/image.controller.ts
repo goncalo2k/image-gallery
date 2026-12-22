@@ -2,7 +2,7 @@ import type { AppContext } from '../app';
 import type { ImageService } from '../services/image.service';
 import type { ImageMapper } from '../utils/image-mapper';
 import { requestLogger } from '../utils/logger';
-import { MAX_DESCRIPTION_LENGTH, parseErrorMessage } from '../utils/utils';
+import { MAX_DESCRIPTION_LENGTH, parseErrorMessage, toHeaderValue } from '../utils/utils';
 
 export class ImageController {
     constructor(private imageService: ImageService, private mapperService: ImageMapper,) { }
@@ -40,7 +40,7 @@ export class ImageController {
             if (!image) {
                 return c.json({ errorMessage: `Image with id ${id} not found` }, 404);
             }
-            if (!image.description || !image.contentType) {
+            if (!image.contentType) {
                 return c.json({ errorMessage: `Image with id ${id} not found` }, 404);
             }
 
@@ -48,7 +48,7 @@ export class ImageController {
             const response = new Response(image.file, {
                 headers: {
                     'Content-Type': image.contentType,
-                    [headerName]: image.description,
+                    [headerName]: toHeaderValue(image.description),
                     'Cache-Control': 'public, max-age=31536000, immutable',
                     'ETag': `"${id}-${image.createdAt}"`,
                     'Accept-Ranges': 'bytes'

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { AppContext } from '../app';
-import { getPaginationParams, isValidImageName, parseCsv } from './utils';
+import { getPaginationParams, isValidImageName, parseCsv, toHeaderValue } from './utils';
 
 const createContext = (params: Record<string, string | undefined>): AppContext => {
   return {
@@ -49,5 +49,13 @@ describe('getPaginationParams', () => {
     const ctx = createContext({ limit: '500' });
 
     expect(getPaginationParams(ctx, 10, 50)).toEqual({ offset: 0, limit: 50 });
+  });
+});
+
+describe('toHeaderValue', () => {
+  it('keeps accents and replaces what a header cannot carry', () => {
+    const value = toHeaderValue('Gonçalo\n na praia 🌊');
+    expect(value).toBe('Gonçalo na praia ?');
+    expect(() => new Headers({ alt: value })).not.toThrow();
   });
 });
