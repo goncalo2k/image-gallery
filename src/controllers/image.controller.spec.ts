@@ -31,6 +31,8 @@ const createServiceMock = () => {
     getImagesAuditLogs: vi.fn(),
     getImagesMetadata: vi.fn(),
     getImageById: vi.fn(),
+    isImageHidden: vi.fn().mockResolvedValue(false),
+    updateImage: vi.fn(),
     uploadImage: vi.fn(),
     uploadExternalImage: vi.fn(),
     deleteImage: vi.fn(),
@@ -197,6 +199,68 @@ describe('ImageController', () => {
     expect(serviceMocks.getImageById).toHaveBeenCalled();
     expect(response.headers.get('Content-Type')).toBe(contentType);
     expect(response.headers.get('X-Image-Alt')).toBe(description);
+  });
+
+  const imageContext = (authorization?: string) => createContext({
+    req: {
+      param: vi.fn().mockReturnValue('abc'),
+      header: vi.fn().mockReturnValue(authorization),
+      raw: new Request('https://example.com/images/abc'),
+    } as unknown as AppContext['req'],
+    env: { ALT_HEADER_NAME: 'X-Image-Alt', WRITE_API_KEY: 'write-key' } as AppContext['env'],
+  }).ctx;
+
+  it('refuses a hidden image even when a copy is cached', async () => {
+    const { service, mocks } = createServiceMock();
+    mocks.isImageHidden.mockResolvedValue(true);
+    cacheMatchSpy.mockResolvedValue(new Response('cached'));
+
+    const response = await new ImageController(service, createMapperMock().mapper).getImage(imageContext());
+
+    expect(response.status).toBe(404);
+    expect(mocks.getImageById).not.toHaveBeenCalled();
+  });
+
+  it('serves a hidden image to the write key without caching it', async () => {
+    const { service, mocks } = createServiceMock();
+    mocks.isImageHidden.mockResolvedValue(true);
+    mocks.getImageById.mockResolvedValue({ description: '', contentType: 'image/png', createdAt: 'x', file: 'body' });
+
+    const response = await new ImageController(service, createMapperMock().mapper).getImage(imageContext('Bearer write-key'));
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(cachePutSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not let browsers keep a cached copy for long', async () => {
+    const { service } = createServiceMock();
+    cacheMatchSpy.mockResolvedValue(new Response('cached', { headers: { 'Cache-Control': 'public, max-age=31536000, immutable' } }));
+
+    const response = await new ImageController(service, createMapperMock().mapper).getImage(imageContext());
+
+    expect(response.headers.get('Cache-Control')).toBe('public, max-age=3600');
+  });
+
+  it.each([
+    [{ hidden: true }, 200],
+    [{ description: ' Lisbon ' }, 200],
+    [{}, 400],
+    [{ hidden: 'yes' }, 400],
+    [{ stack: ' Trips ' }, 200],
+    [{ stack: null }, 200],
+    [{ stack: ' ' }, 400],
+    [{ stack: 3 }, 400],
+    [{ description: ' ', hidden: true }, 400],
+  ])('updates with %j: %i', async (body, status) => {
+    const { service, mocks } = createServiceMock();
+    mocks.updateImage.mockResolvedValue({ id: 'abc' });
+    const { ctx } = createContext({
+      req: { param: vi.fn().mockReturnValue('abc'), json: vi.fn().mockResolvedValue(body) } as unknown as AppContext['req'],
+    });
+
+    const response = await new ImageController(service, createMapperMock().mapper).updateImage(ctx);
+    expect(response.status).toBe(status);
   });
 
   it('returns 404 response when image is missing', async () => {

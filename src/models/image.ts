@@ -4,5 +4,7 @@ export interface Image {
     createdAt?: string;
     description: string;
     contentType: string;
+    hidden?: boolean;
+    stack?: string;
     file: File;
 }

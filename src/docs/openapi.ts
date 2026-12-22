@@ -252,6 +252,39 @@ export const openApiSpec: OpenAPIObject = {
           '500': { $ref: '#/components/responses/ServerError' },
         },
       },
+      patch: {
+        tags: ['Images'],
+        summary: 'Change the description, visibility or stack of an image',
+        parameters: [
+          {
+            name: 'id',
+            in: 'path',
+            required: true,
+            schema: { type: 'string' },
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                minProperties: 1,
+                properties: {
+                  description: { type: 'string', minLength: 1, maxLength: 1000 },
+                  hidden: { type: 'boolean', description: 'Hidden images are only served to requests with the write key' },
+                  stack: { type: ['string', 'null'], maxLength: 60, description: 'Name of the group the image belongs to, or null for none' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'Updated image metadata' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '500': { $ref: '#/components/responses/ServerError' },
+        },
+      },
       delete: {
         tags: ['Images'],
         summary: 'Delete an image',

@@ -28,10 +28,6 @@
   "upload_source_maps": true,
   "routes": [
     {
-      "pattern": "image-gallery.goncalo2k.pt",
-      "custom_domain": true
-    },
-    {
       "pattern": "image-gallery.goncalo2k.com",
       "custom_domain": true
     }
@@ -96,10 +92,6 @@
   "env": {
     "staging": {
       "routes": [
-        {
-          "pattern": "staging.image-gallery.goncalo2k.pt",
-          "custom_domain": true
-        },
         {
           "pattern": "staging.image-gallery.goncalo2k.com",
           "custom_domain": true

@@ -13,9 +13,31 @@ export function pathMatches(requestPath: string, protectedPath: string): boolean
 
 
 
+const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+// Viewing photos is public. Anything that changes the gallery is not, whatever AUTH_ROUTES says.
+export function isWriteRequest(c: AppContext): boolean {
+    return !READ_METHODS.has(c.req.method);
+}
+
+// Compares digests, so neither the key's length nor its content leaks through timing.
+export async function hasValidWriteKey(c: AppContext): Promise<boolean> {
+    const expected = c.env.WRITE_API_KEY;
+    const header = c.req.header('authorization');
+    if (!expected || !header?.startsWith('Bearer ')) { return false; }
+
+    const encoder = new TextEncoder();
+    const [a, b] = await Promise.all(
+        [header.slice('Bearer '.length), expected].map(async (value) =>
+            new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)))),
+    );
+    return a.reduce((diff, byte, i) => diff | (byte ^ b[i]), 0) === 0;
+}
+
 export function shouldRequireAuth(c: AppContext): boolean {
     const authEnabled = c.env.ENABLE_AUTH;
     if (!authEnabled) { return false; }
+    if (isWriteRequest(c)) { return true; }
 
     if (PUBLIC_PATHS.some((publicPath) => pathMatches(c.req.path, publicPath))) {
         return false;
@@ -32,6 +54,10 @@ export function shouldRequireAuth(c: AppContext): boolean {
 
 export async function authMiddleware(c: AppContext, next: Next): Promise<Response | void> {
     if (!shouldRequireAuth(c) || c.env.ENVIRONMENT === Environmnents.Local) {
+        return next();
+    }
+
+    if (isWriteRequest(c) && await hasValidWriteKey(c)) {
         return next();
     }
 

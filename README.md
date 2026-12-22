@@ -6,7 +6,7 @@ Edge-native image ingestion and metadata API built for Cloudflare Workers. Binar
 
 - **Cloudflare-native stack** – Workers runtime with bindings for R2 (`ANALOGS_BUCKET`), D1 (`ANALOGS_METADATA_DB`), AI (`AI`), Images (`IMAGES`), and the Cache API.
 - **Multiple ingestion paths** – Accept file upload or fetch a remote URL, sanitize its name, and persist both the blob and metadata.
-- **AI-powered accessibility** – Missing descriptions trigger `@cf/llava-hf/llava-1.5-7b-hf`; oversized buffers are resized via the Images binding before inference to save tokens.
+- **AI-powered accessibility** – Missing descriptions trigger `@cf/google/gemma-4-26b-a4b-it`; oversized buffers are resized via the Images binding before inference to save tokens.
 - **Resilient writes** – Blob upload and description generation happen in parallel, and metadata persistence runs in `executionCtx.waitUntil`. Failures trigger best-effort cleanup.
 - **Edge caching & headers** – Successful `GET /images/:name` responses emit immutable caching headers, an opinionated `ETag`, and store the object in `caches.default` for future hits.
 - **Defense in depth** – Request logging + correlation IDs, configurable CORS, opt-in Cloudflare Access JWT validation, and CSP/security headers protect every response.
@@ -35,7 +35,7 @@ Edge-native image ingestion and metadata API built for Cloudflare Workers. Binar
 | --- | --- |
 | `ANALOGS_BUCKET` (R2) | Stores the binary files. Responses set long-lived cache headers and reuse the cached body when possible. |
 | `ANALOGS_METADATA_DB` (D1) | Persists name, description, content type, and timestamp. Reads use pagination helpers with bounds checking. |
-| `AI` | Executes `@cf/llava-hf/llava-1.5-7b-hf` to produce alt descriptions when users omit them. |
+| `AI` | Executes `@cf/google/gemma-4-26b-a4b-it` to produce alt descriptions when users omit them. |
 | `IMAGES` | Optional binding for Cloudflare Images used exclusively to downscale large buffers before calling AI. |
 | Cache API | `ImageController.getImage` writes successful responses to `caches.default` with ETag + immutable TTL. |
 
@@ -95,6 +95,7 @@ image-gallery/
 │  ├─ models/
 │  └─ docs/
 ├─ schema.sql
+├─ migrations/
 ├─ wrangler.jsonc
 ├─ .dev.vars.example
 ├─ pnpm-lock.yaml
@@ -123,6 +124,9 @@ Specs mirror their source modules (e.g., `src/services/image.service.spec.ts`, `
 
 ### Data & storage behavior
 
+- `migrations/*.sql` changes an existing database without losing data. Run each file once with `npx wrangler d1 execute`, before deploying the code that needs it. `schema.sql` drops the table, so only use it on an empty database.
+- Hidden photos (`hidden = 1`) are left out of `GET /images` and answer 404 on `GET /images/:id`, unless the request carries the write key.
+- `stack` groups photos by name. `PATCH /images/:id` sets it, `null` clears it, and `GET /images` returns it.
 - `schema.sql` provisions the `Images` table with a unique `name` index, timestamps, and `content_type`, matching the SQL the service issues for pagination, audit logs, and deletes.
 - Reads call `ANALOGS_METADATA_DB` for counts/metadata while R2 supplies the binary + `httpMetadata.contentType`; responses stream files and stamp cache headers (`Cache-Control`, custom `ALT_HEADER_NAME`, deterministic `ETag`, `Accept-Ranges`).
 - Upload flows stage blobs in R2, optionally downscale before AI captioning, then enqueue metadata writes; failures trigger compensating deletes so R2 and D1 stay in sync.
@@ -206,6 +210,7 @@ Copy `.dev.vars.example` and fill in the required values. Cloudflare bindings ar
 | `ENVIRONMENT` | Runtime stage; production rejects requests if Access config is missing. |
 | `ALLOWED_ORIGINS` | CSV allow-list for the CORS middleware (`*` permits all). |
 | `AUTH_ROUTES` | CSV of routes requiring auth; leave empty to protect everything except the built-in public paths. |
+| `WRITE_API_KEY` | Secret required as `Authorization: Bearer <key>` on every upload, edit and delete, regardless of `AUTH_ROUTES`. If it is not set, only a valid Access JWT can write. |
 | `ENABLE_AUTH` | Toggle auth globally. |
 | `LOG_LEVEL` | Pino log level for request logging. |
 | `MAX_UPLOAD_SIZE_MB` | Worker runtime env var (set in Wrangler `vars`) used to cap upload sizes. |

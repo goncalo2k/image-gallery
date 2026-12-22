@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-unnecessary-condition */
 
 import type { AppContext } from "../app";
+import { hasValidWriteKey } from "../middleware/auth.middleware";
 import type { Image } from "../models/image";
 import type { ImageUploadFileRequest, ImageUploadUrlRequest } from "../models/image-requests";
 import type { DeleteResponse, ImageAuditLogsResponse, ImageListResponse, UploadResponse } from "../models/image-responses";
@@ -9,18 +10,35 @@ import { allowedImageMimeTypesList, bufferToStream, BYTES_PER_MB, getPaginationP
 
 
 
+const ALT_TEXT_MODEL = '@cf/google/gemma-4-26b-a4b-it';
+const ALT_TEXT_PROMPT = "Write alt text for this photo: one plain sentence, at most 25 words, describing what is visible. "
+    + "Do not start with 'A photo of' or 'An image of'. Reply with the sentence only.";
+
+interface ChatCompletion {
+    choices?: { message?: { content?: string | null } }[];
+}
+
+export interface ImageChanges {
+    description?: string;
+    hidden?: boolean;
+    stack?: string | null; // null takes the photo out of its stack
+}
+
 export class ImageService {
     constructor(private mapperService: ImageMapper) { }
 
     async getImagesMetadata(c: AppContext): Promise<ImageListResponse> {
         const { offset, limit } = getPaginationParams(c);
 
-        const countResponse = await c.env.ANALOGS_METADATA_DB.prepare('SELECT COUNT(*) as total FROM images').first();
+        // Only the backoffice, which holds the write key, gets to know that hidden photos exist.
+        const filter = await hasValidWriteKey(c) ? '' : ' WHERE hidden = 0';
+
+        const countResponse = await c.env.ANALOGS_METADATA_DB.prepare(`SELECT COUNT(*) as total FROM images${filter}`).first();
 
         const total = Number(countResponse?.total);
 
         const response = await c.env.ANALOGS_METADATA_DB.prepare(
-            'SELECT id, name, description, content_type, created_at FROM images ORDER BY created_at DESC LIMIT ? OFFSET ?'
+            `SELECT id, name, description, content_type, created_at, hidden, stack FROM images${filter} ORDER BY created_at DESC LIMIT ? OFFSET ?`
         ).bind(limit, offset).run();
 
         if (!response.results) {
@@ -32,6 +50,12 @@ export class ImageService {
         return { data: results, count: results.length, offset, limit, total };
     }
 
+    // Undefined when there is no such image.
+    async isImageHidden(ANALOGS_METADATA_DB: D1Database, id: string): Promise<boolean | undefined> {
+        const row = await ANALOGS_METADATA_DB.prepare('SELECT hidden FROM images WHERE id = ? LIMIT 1').bind(id).first();
+        return row ? row.hidden === 1 : undefined;
+    }
+
     async getImageById(ANALOGS_BUCKET: R2Bucket, ANALOGS_METADATA_DB: D1Database, id: string): Promise<Image | undefined> {
         const object = await ANALOGS_BUCKET.get(id);
 
@@ -41,9 +65,9 @@ export class ImageService {
 
         const metadataResult = await ANALOGS_METADATA_DB.prepare('SELECT name, description, created_at FROM images WHERE id = ? LIMIT 1').bind(id).first();
         const createdAt = metadataResult?.created_at as string;
-        const description = metadataResult?.description as string;
+        const description = (metadataResult?.description as string | null | undefined) ?? '';
         const name = metadataResult?.name as string;
-        if (!description || !createdAt) {
+        if (!createdAt) {
             return undefined;
         }
 
@@ -99,7 +123,11 @@ export class ImageService {
 
             const descriptionPromise = body.description
                 ? Promise.resolve(body.description)
-                : this.generateImageAltText(c.env.AI, c.env.IMAGES, fileBuffer);
+                : this.generateImageAltText(c.env.AI, c.env.IMAGES, fileBuffer, normalizedContentType).catch((error: unknown) => {
+                    // A photo without a description is still worth keeping, and it can be described later.
+                    console.error('Description could not be generated:', parseErrorMessage(error));
+                    return '';
+                });
 
             const [uploadResult, descriptionResult] = await Promise.allSettled([
                 uploadPromise,
@@ -167,7 +195,7 @@ export class ImageService {
         const { offset, limit } = getPaginationParams(c);
 
         const metadataPromise = c.env.ANALOGS_METADATA_DB.prepare(
-            'SELECT id, name, description, content_type, created_at FROM images ORDER BY created_at DESC LIMIT ? OFFSET ?'
+            'SELECT id, name, description, content_type, created_at, hidden, stack FROM images ORDER BY created_at DESC LIMIT ? OFFSET ?'
         ).bind(limit, offset).run();
 
         const countPromise = c.env.ANALOGS_METADATA_DB.prepare(
@@ -207,6 +235,21 @@ export class ImageService {
         };
     }
 
+    async updateImage(c: AppContext, id: string, changes: ImageChanges): Promise<Partial<Image> | undefined> {
+        const row = await c.env.ANALOGS_METADATA_DB.prepare(
+            `UPDATE images SET description = COALESCE(?, description), hidden = COALESCE(?, hidden), stack = CASE WHEN ? THEN ? ELSE stack END
+             WHERE id = ? RETURNING id, name, description, content_type, created_at, hidden, stack`
+        ).bind(
+            changes.description ?? null,
+            changes.hidden === undefined ? null : Number(changes.hidden),
+            changes.stack === undefined ? 0 : 1,
+            changes.stack ?? null,
+            id,
+        ).first();
+
+        return row ? this.mapperService.mapRowToPartialImage(row) : undefined;
+    }
+
     async deleteImage(c: AppContext, id: string): Promise<DeleteResponse> {
         const [blobResult, metadataResult] = await Promise.allSettled([
             this.deleteImageBlob(c.env.ANALOGS_BUCKET, id),
@@ -235,11 +278,11 @@ export class ImageService {
 
         const descriptionResult = await ANALOGS_METADATA_DB.prepare('SELECT id, description, created_at, content_type FROM images WHERE name = ? LIMIT 1').bind(name).first();
         const createdAt = descriptionResult?.created_at as string;
-        const description = descriptionResult?.description as string;
+        const description = (descriptionResult?.description as string | null | undefined) ?? '';
         const id = descriptionResult?.id as string;
         const contentType = descriptionResult?.content_type as string;
         
-        if (!description || !createdAt || !id || !contentType) {
+        if (!createdAt || !id || !contentType) {
             return undefined;
         }
 
@@ -274,8 +317,8 @@ export class ImageService {
     }
 
     private async uploadImageMetadata(ANALOGS_METADATA_DB: D1Database, image: Image): Promise<boolean> {
-        const result = await ANALOGS_METADATA_DB.prepare("INSERT INTO images (id, name, description, content_type) VALUES (?, ?, ?, ?)")
-            .bind(image.id, image.name, image.description, image.contentType)
+        const result = await ANALOGS_METADATA_DB.prepare("INSERT INTO images (id, name, description, content_type, hidden, stack) VALUES (?, ?, ?, ?, ?, ?)")
+            .bind(image.id, image.name, image.description, image.contentType, image.hidden ? 1 : 0, image.stack ?? null)
             .run();
         if (!result.success || result.meta.rows_written === 0) {
             throw Error('Insert query to D1 failed');
@@ -309,22 +352,27 @@ export class ImageService {
         await ANALOGS_BUCKET.delete(id);
     }
 
-    private async generateImageAltText(AI_WORKER: Ai, IMAGES: ImagesBinding, fileBuffer: ArrayBuffer): Promise<string> {
+    private async generateImageAltText(AI_WORKER: Ai, IMAGES: ImagesBinding, fileBuffer: ArrayBuffer, contentType: string): Promise<string> {
         const resizedBuffer = await this.resizeImageForAI(IMAGES, fileBuffer);
+        const imageType = resizedBuffer === fileBuffer ? contentType : 'image/jpeg';
 
         const input = {
-            image: [...new Uint8Array(resizedBuffer)],
-            prompt: "Generate a caption for this image",
+            messages: [{
+                role: 'user',
+                content: [
+                    { type: 'text', text: ALT_TEXT_PROMPT },
+                    { type: 'image_url', image_url: { url: `data:${imageType};base64,${Buffer.from(resizedBuffer).toString('base64')}` } },
+                ],
+            }],
             max_tokens: 256,
+            chat_template_kwargs: { enable_thinking: false },
         };
 
-        const response = await AI_WORKER.run(
-            "@cf/llava-hf/llava-1.5-7b-hf",
-            input
-        );
+        // The generated types predate this model.
+        const run = AI_WORKER.run.bind(AI_WORKER) as unknown as (model: string, input: unknown) => Promise<ChatCompletion>;
+        const response = await run(ALT_TEXT_MODEL, input);
 
-        const description = (response as { description?: string })?.description
-            ?? (response as { response?: string })?.response;
+        const description = response.choices?.[0]?.message?.content?.trim();
         if (!description) {
             throw Error("Image generation didn't return a valid value");
         }

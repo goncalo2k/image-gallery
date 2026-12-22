@@ -26,12 +26,13 @@ vi.mock('../utils/logger', () => ({
 }));
 
 import { Environmnents, JWT_HEADER } from '../utils/utils';
-import { authMiddleware, pathMatches, shouldRequireAuth } from './auth.middleware';
+import { authMiddleware, isWriteRequest, pathMatches, shouldRequireAuth } from './auth.middleware';
 
 const baseEnv = {
   ENABLE_AUTH: true,
   AUTH_ROUTES: '/images',
   LOG_LEVEL: 'info',
+  WRITE_API_KEY: 'write-key',
   POLICY_AUD: faker.string.alphanumeric(16),
   TEAM_DOMAIN: 'https://example.cloudflareaccess.com',
   ENVIRONMENT: Environmnents.Prod,
@@ -41,6 +42,7 @@ type HeadersMap = Record<string, string | undefined>;
 
 const createContext = (options?: {
   path?: string;
+  method?: string;
   headers?: HeadersMap;
   envOverrides?: Partial<typeof baseEnv>;
 }): { ctx: AppContext; jsonSpy: ReturnType<typeof vi.fn> } => {
@@ -50,6 +52,7 @@ const createContext = (options?: {
   const ctx: AppContext = {
     req: {
       path: options?.path ?? '/images',
+      method: options?.method ?? 'GET',
       header: (name: string) => headers[name.toLowerCase()] ?? headers[name],
     } as AppContext['req'],
     env: {
@@ -159,5 +162,55 @@ describe('authMiddleware', () => {
       audience: baseEnv.POLICY_AUD,
     });
     expect(next).toHaveBeenCalledTimes(1);
+  });
+
+  // Production lists only /images/audit in AUTH_ROUTES, so writes must not depend on it.
+  const auditOnly = { AUTH_ROUTES: '/images/audit' };
+
+  it('leaves reads public when only the audit route is listed', async () => {
+    const next = vi.fn();
+    const { ctx } = createContext({ path: '/images/abc', envOverrides: auditOnly });
+
+    await authMiddleware(ctx, next);
+    expect(isWriteRequest(ctx)).toBe(false);
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['POST', '/images', undefined],
+    ['POST', '/images/external', undefined],
+    ['PATCH', '/images/abc', 'Bearer wrong'],
+    ['DELETE', '/images/abc', 'write-key'],
+  ])('rejects %s %s without a valid key', async (method, path, authorization) => {
+    const next = vi.fn();
+    const { ctx, jsonSpy } = createContext({ method, path, headers: { authorization }, envOverrides: auditOnly });
+
+    await authMiddleware(ctx, next);
+    expect(jsonSpy).toHaveBeenCalledWith({ errorMessage: 'Unauthorized' }, 401);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('accepts a write with the key', async () => {
+    const next = vi.fn();
+    const { ctx } = createContext({ method: 'DELETE', path: '/images/abc', headers: { authorization: 'Bearer write-key' }, envOverrides: auditOnly });
+
+    await authMiddleware(ctx, next);
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects writes when no key is configured', async () => {
+    const next = vi.fn();
+    const { ctx } = createContext({ method: 'POST', headers: { authorization: 'Bearer ' }, envOverrides: { ...auditOnly, WRITE_API_KEY: '' } });
+
+    await authMiddleware(ctx, next);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('does not let the write key open the audit log', async () => {
+    const next = vi.fn();
+    const { ctx } = createContext({ path: '/images/audit', headers: { authorization: 'Bearer write-key' }, envOverrides: auditOnly });
+
+    await authMiddleware(ctx, next);
+    expect(next).not.toHaveBeenCalled();
   });
 });

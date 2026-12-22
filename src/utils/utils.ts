@@ -6,6 +6,8 @@ export const PUBLIC_PATHS = ['/', '/health', '/docs', '/openapi.json'];
 export const JWT_HEADER = 'cf-access-jwt-assertion';
 export enum Environmnents { Prod = 'PROD', Staging = 'STAGING', Local = 'LOCAL' };
 
+export const MAX_DESCRIPTION_LENGTH = 1000;
+export const MAX_STACK_NAME_LENGTH = 60;
 export const BYTES_PER_MB = 1024 * 1024;
 export const ALLOWED_IMAGE_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml', 'image/avif'] as const;
 export const ALLOWED_IMAGE_MIME_SET = new Set<string>(ALLOWED_IMAGE_MIME_TYPES);
@@ -27,6 +29,17 @@ export function isValidImageName(name: string | undefined | null): boolean {
 
 export function parseErrorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
+}
+
+// A stack is a named group of photos. It exists for as long as a photo carries its name.
+export function normalizeStackName(value: unknown): string | undefined {
+    if (typeof value !== 'string') { return undefined; }
+    return value.replace(/\s+/g, ' ').trim().slice(0, MAX_STACK_NAME_LENGTH) || undefined;
+}
+
+// Descriptions are free text, but a header with a line break or a character such as an emoji is refused.
+export function toHeaderValue(value: string): string {
+    return value.replace(/\s+/g, ' ').replace(/[^\x20-\x7e\xa0-\xff]/gu, '?').trim();
 }
 
 export function bufferToStream(buffer: ArrayBuffer): ReadableStream<Uint8Array> {

@@ -12,13 +12,15 @@ const mapper = new ImageMapper();
 
 type QueryParams = Record<string, string>;
 
-const createMockContext = (options: { query?: QueryParams; db: D1Database }): AppContext => {
+const createMockContext = (options: { query?: QueryParams; db: D1Database; authorization?: string }): AppContext => {
   const query = options.query ?? {};
   return {
     req: {
       query: (key: string) => query[key],
+      header: () => options.authorization,
     },
     env: {
+      WRITE_API_KEY: 'write-key',
       ANALOGS_METADATA_DB: options.db,
     },
   } as unknown as AppContext;
@@ -101,6 +103,19 @@ afterEach(() => {
 });
 
 describe('ImageService.getImagesMetadata', () => {
+  it.each([
+    [undefined, true],
+    ['Bearer wrong', true],
+    ['Bearer write-key', false],
+  ])('with authorization %s, leaves hidden photos out: %s', async (authorization, filtered) => {
+    const db = createDatabaseMock([]);
+    await new ImageService(mapper).getImagesMetadata(createMockContext({ db, authorization }));
+
+    const statements = (db.prepare as ReturnType<typeof vi.fn>).mock.calls.map(([sql]) => String(sql));
+    expect(statements).toHaveLength(2);
+    statements.forEach((sql) => { expect(sql.includes('WHERE hidden = 0')).toBe(filtered); });
+  });
+
   it('returns metadata with pagination info', async () => {
     const row = {
       name: faker.string.uuid(),
@@ -359,35 +374,57 @@ describe('ImageService validation', () => {
 describe('ImageService AI integration', () => {
   const service = new ImageService(mapper);
   const internals = service as unknown as {
-    generateImageAltText: (ai: Ai, images: Bindings['IMAGES'] | undefined, buffer: ArrayBuffer) => Promise<string>;
+    generateImageAltText: (ai: Ai, images: Bindings['IMAGES'] | undefined, buffer: ArrayBuffer, contentType: string) => Promise<string>;
     resizeImageForAI: (images: Bindings['IMAGES'] | undefined, buffer: ArrayBuffer) => Promise<ArrayBuffer>;
   };
 
   it('resizes large buffers before invoking the AI model', async () => {
     const resizedBuffer = new Uint8Array([9, 9, 9]).buffer;
     const { binding, spies } = createImagesBindingMock(resizedBuffer);
-    const runSpy = vi.fn().mockResolvedValue({ response: 'caption' });
+    const runSpy = vi.fn().mockResolvedValue({ choices: [{ message: { content: ' caption ' } }] });
     const aiMock = { run: runSpy } as unknown as Ai;
     const largeBuffer = new Uint8Array(2 * 1024 * 1024).buffer;
 
-    const caption = await internals.generateImageAltText(aiMock, binding, largeBuffer);
+    const caption = await internals.generateImageAltText(aiMock, binding, largeBuffer, 'image/png');
 
     expect(caption).toBe('caption');
     expect(spies.inputSpy).toHaveBeenCalledTimes(1);
     const payload = runSpy.mock.calls[0][1];
-    expect(payload.image).toEqual(Array.from(new Uint8Array(resizedBuffer)));
+    expect(payload.messages[0].content[1].image_url.url).toBe(`data:image/jpeg;base64,${Buffer.from(resizedBuffer).toString('base64')}`);
   });
 
   it('skips resizing when binding is unavailable and uses original buffer', async () => {
-    const runSpy = vi.fn().mockResolvedValue({ response: 'small' });
+    const runSpy = vi.fn().mockResolvedValue({ choices: [{ message: { content: 'small' } }] });
     const aiMock = { run: runSpy } as unknown as Ai;
     const smallBuffer = new Uint8Array(16).buffer;
 
-    const caption = await internals.generateImageAltText(aiMock, undefined, smallBuffer);
+    const caption = await internals.generateImageAltText(aiMock, undefined, smallBuffer, 'image/png');
 
     expect(caption).toBe('small');
     const payload = runSpy.mock.calls[0][1];
-    expect(payload.image).toEqual(Array.from(new Uint8Array(smallBuffer)));
+    expect(payload.messages[0].content[1].image_url.url).toBe(`data:image/png;base64,${Buffer.from(smallBuffer).toString('base64')}`);
+  });
+
+  it('keeps the upload with a blank description when the model fails', async () => {
+    const bindSpy = vi.fn(() => ({
+      first: vi.fn().mockResolvedValue(null),
+      run: vi.fn().mockResolvedValue({ success: true, meta: { rows_written: 1 } }),
+    }));
+    const ctx = {
+      env: {
+        MAX_UPLOAD_SIZE_MB: 2,
+        ANALOGS_BUCKET: { put: vi.fn().mockResolvedValue({}) },
+        ANALOGS_METADATA_DB: { prepare: vi.fn(() => ({ bind: bindSpy })) },
+        AI: { run: vi.fn().mockRejectedValue(new Error('model was deprecated')) },
+      },
+      executionCtx: { waitUntil: vi.fn() },
+    } as unknown as AppContext;
+
+    const result = await service.uploadImage(ctx, { file: new File(['x'], 'a.jpg', { type: 'image/jpeg' }) });
+
+    expect(result.status).toBe(202);
+    expect(result.data?.description).toBe('');
+    expect(bindSpy).toHaveBeenLastCalledWith(expect.any(String), 'a.jpg', '', 'image/jpeg', 0, null);
   });
 
   it('falls back to the original buffer if resizing fails', async () => {
