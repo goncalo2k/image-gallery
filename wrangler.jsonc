@@ -93,10 +93,6 @@
     "staging": {
       "routes": [
         {
-          "pattern": "staging.image-gallery.goncalo2k.pt",
-          "custom_domain": true
-        },
-        {
           "pattern": "staging.image-gallery.goncalo2k.com",
           "custom_domain": true
         }
