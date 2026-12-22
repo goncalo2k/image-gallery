@@ -6,6 +6,7 @@ on:
 
 jobs:
   test:
+    name: CI # the check name the branch rule on main waits for
     runs-on: ubuntu-latest
 
     steps:
