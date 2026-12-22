@@ -13,6 +13,10 @@ export class ImageMapper {
             createdAt: row.created_at,
             hidden: row.hidden === 1,
             stack: row.stack ?? undefined,
+            stackPosition: row.stack_position ?? undefined,
+            rotation: row.rotation ?? 0,
+            takenOn: row.taken_on ?? undefined,
+            location: row.location ?? undefined,
         } as Partial<Image>
     }
     mapFormDataToImageUploadFileRequest(formData: FormData): ImageUploadFileRequest {
@@ -51,7 +55,7 @@ export class ImageMapper {
 
     mapImageToPartialImage(image: Image): Partial<Image> {
         return {
-            id: image.id, name: image.name, description: image.description, contentType: image.contentType, createdAt: image.createdAt, hidden: image.hidden ?? false, stack: image.stack
+            id: image.id, name: image.name, description: image.description, contentType: image.contentType, createdAt: image.createdAt, hidden: image.hidden ?? false, stack: image.stack, rotation: image.rotation ?? 0
         } as Partial<Image>;
     }
 }

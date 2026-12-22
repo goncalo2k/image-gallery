@@ -225,6 +225,32 @@ export const openApiSpec: OpenAPIObject = {
         },
       },
     },
+    '/images/order': {
+      put: {
+        tags: ['Images'],
+        summary: 'Put the images of a stack in order',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['stack', 'ids'],
+                properties: {
+                  stack: { type: 'string', maxLength: 60 },
+                  ids: { type: 'array', items: { type: 'string' }, uniqueItems: true, minItems: 1, description: 'Image ids, first one first' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'How many images were placed' },
+          '404': { $ref: '#/components/responses/NotFound' },
+          '500': { $ref: '#/components/responses/ServerError' },
+        },
+      },
+    },
     '/images/{id}': {
       get: {
         tags: ['Images'],
@@ -254,7 +280,7 @@ export const openApiSpec: OpenAPIObject = {
       },
       patch: {
         tags: ['Images'],
-        summary: 'Change the description, visibility or stack of an image',
+        summary: 'Change the details of an image',
         parameters: [
           {
             name: 'id',
@@ -274,6 +300,9 @@ export const openApiSpec: OpenAPIObject = {
                   description: { type: 'string', minLength: 1, maxLength: 1000 },
                   hidden: { type: 'boolean', description: 'Hidden images are only served to requests with the write key' },
                   stack: { type: ['string', 'null'], maxLength: 60, description: 'Name of the group the image belongs to, or null for none' },
+                  rotation: { type: 'integer', enum: [0, 90, 180, 270], description: 'Degrees clockwise from the uploaded file' },
+                  takenOn: { type: ['string', 'null'], example: '2019-06', description: 'When it was taken: a year, month or day, or null for unknown' },
+                  location: { type: ['string', 'null'], maxLength: 80, description: 'A place name, or null for none' },
                 },
               },
             },

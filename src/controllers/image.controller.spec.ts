@@ -31,8 +31,9 @@ const createServiceMock = () => {
     getImagesAuditLogs: vi.fn(),
     getImagesMetadata: vi.fn(),
     getImageById: vi.fn(),
-    isImageHidden: vi.fn().mockResolvedValue(false),
+    getImageState: vi.fn().mockResolvedValue({ hidden: false, rotation: 0 }),
     updateImage: vi.fn(),
+    orderStack: vi.fn().mockResolvedValue(2),
     uploadImage: vi.fn(),
     uploadExternalImage: vi.fn(),
     deleteImage: vi.fn(),
@@ -212,7 +213,7 @@ describe('ImageController', () => {
 
   it('refuses a hidden image even when a copy is cached', async () => {
     const { service, mocks } = createServiceMock();
-    mocks.isImageHidden.mockResolvedValue(true);
+    mocks.getImageState.mockResolvedValue({ hidden: true, rotation: 0 });
     cacheMatchSpy.mockResolvedValue(new Response('cached'));
 
     const response = await new ImageController(service, createMapperMock().mapper).getImage(imageContext());
@@ -223,7 +224,7 @@ describe('ImageController', () => {
 
   it('serves a hidden image to the write key without caching it', async () => {
     const { service, mocks } = createServiceMock();
-    mocks.isImageHidden.mockResolvedValue(true);
+    mocks.getImageState.mockResolvedValue({ hidden: true, rotation: 0 });
     mocks.getImageById.mockResolvedValue({ description: '', contentType: 'image/png', createdAt: 'x', file: 'body' });
 
     const response = await new ImageController(service, createMapperMock().mapper).getImage(imageContext('Bearer write-key'));
@@ -231,6 +232,20 @@ describe('ImageController', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('Cache-Control')).toBe('private, no-store');
     expect(cachePutSpy).not.toHaveBeenCalled();
+  });
+
+  it('caches by the stored rotation and ignores the one in the address', async () => {
+    const { service, mocks } = createServiceMock();
+    mocks.getImageState.mockResolvedValue({ hidden: false, rotation: 90 });
+    mocks.getImageById.mockResolvedValue({ description: '', contentType: 'image/png', createdAt: 'x', file: 'body' });
+    const ctx = imageContext();
+    Object.assign(ctx.req, { raw: new Request('https://example.com/images/abc?rotation=180') });
+
+    await new ImageController(service, createMapperMock().mapper).getImage(ctx);
+
+    expect(cacheMatchSpy).toHaveBeenCalledWith('https://example.com/images/abc?rotation=90');
+    expect(cachePutSpy).toHaveBeenCalledWith('https://example.com/images/abc?rotation=90', expect.anything());
+    expect(mocks.getImageById).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'abc', 90);
   });
 
   it('does not let browsers keep a cached copy for long', async () => {
@@ -251,6 +266,15 @@ describe('ImageController', () => {
     [{ stack: null }, 200],
     [{ stack: ' ' }, 400],
     [{ stack: 3 }, 400],
+    [{ rotation: 0 }, 200],
+    [{ rotation: 270 }, 200],
+    [{ rotation: 45 }, 400],
+    [{ takenOn: '2019-06', location: ' Lisbon ' }, 200],
+    [{ takenOn: null, location: null }, 200],
+    [{ takenOn: 'June 2019' }, 400],
+    [{ location: ' ' }, 400],
+    [{ location: 3 }, 400],
+    [{ rotation: '90' }, 400],
     [{ description: ' ', hidden: true }, 400],
   ])('updates with %j: %i', async (body, status) => {
     const { service, mocks } = createServiceMock();
@@ -260,6 +284,20 @@ describe('ImageController', () => {
     });
 
     const response = await new ImageController(service, createMapperMock().mapper).updateImage(ctx);
+    expect(response.status).toBe(status);
+  });
+
+  it.each([
+    [{ stack: 'Trips', ids: ['a', 'b'] }, 200],
+    [{ stack: 'Trips', ids: ['a', 'a'] }, 400],
+    [{ stack: 'Trips', ids: [] }, 400],
+    [{ stack: 'Trips', ids: ['a', 1] }, 400],
+    [{ ids: ['a'] }, 400],
+  ])('orders a stack with %j: %i', async (body, status) => {
+    const { service } = createServiceMock();
+    const { ctx } = createContext({ req: { json: vi.fn().mockResolvedValue(body) } as unknown as AppContext['req'] });
+
+    const response = await new ImageController(service, createMapperMock().mapper).orderStack(ctx);
     expect(response.status).toBe(status);
   });
 
