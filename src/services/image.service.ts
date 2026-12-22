@@ -2,13 +2,16 @@
 
 import type { AppContext } from "../app";
 import { hasValidWriteKey } from "../middleware/auth.middleware";
-import type { Image } from "../models/image";
+import type { Image, Rotation } from "../models/image";
 import type { ImageUploadFileRequest, ImageUploadUrlRequest } from "../models/image-requests";
 import type { DeleteResponse, ImageAuditLogsResponse, ImageListResponse, UploadResponse } from "../models/image-responses";
 import type { ImageMapper } from "../utils/image-mapper";
 import { allowedImageMimeTypesList, bufferToStream, BYTES_PER_MB, getPaginationParams, isAllowedImageContentType, isValidImageName, normalizeContentType, parseErrorMessage, parseHttpUrl } from "../utils/utils";
 
 
+
+const ROTATIONS: Rotation[] = [0, 90, 180, 270];
+const blobKey = (id: string, rotation: Rotation) => (rotation ? `${id}/r${rotation}` : id);
 
 const ALT_TEXT_MODEL = '@cf/google/gemma-4-26b-a4b-it';
 const ALT_TEXT_PROMPT = "Write alt text for this photo: one plain sentence, at most 25 words, describing what is visible. "
@@ -22,6 +25,7 @@ export interface ImageChanges {
     description?: string;
     hidden?: boolean;
     stack?: string | null; // null takes the photo out of its stack
+    rotation?: Rotation;
 }
 
 export class ImageService {
@@ -38,7 +42,7 @@ export class ImageService {
         const total = Number(countResponse?.total);
 
         const response = await c.env.ANALOGS_METADATA_DB.prepare(
-            `SELECT id, name, description, content_type, created_at, hidden, stack FROM images${filter} ORDER BY created_at DESC LIMIT ? OFFSET ?`
+            `SELECT id, name, description, content_type, created_at, hidden, stack, rotation FROM images${filter} ORDER BY created_at DESC LIMIT ? OFFSET ?`
         ).bind(limit, offset).run();
 
         if (!response.results) {
@@ -51,13 +55,13 @@ export class ImageService {
     }
 
     // Undefined when there is no such image.
-    async isImageHidden(ANALOGS_METADATA_DB: D1Database, id: string): Promise<boolean | undefined> {
-        const row = await ANALOGS_METADATA_DB.prepare('SELECT hidden FROM images WHERE id = ? LIMIT 1').bind(id).first();
-        return row ? row.hidden === 1 : undefined;
+    async getImageState(ANALOGS_METADATA_DB: D1Database, id: string): Promise<{ hidden: boolean, rotation: Rotation } | undefined> {
+        const row = await ANALOGS_METADATA_DB.prepare('SELECT hidden, rotation FROM images WHERE id = ? LIMIT 1').bind(id).first();
+        return row ? { hidden: row.hidden === 1, rotation: (row.rotation ?? 0) as Rotation } : undefined;
     }
 
-    async getImageById(ANALOGS_BUCKET: R2Bucket, ANALOGS_METADATA_DB: D1Database, id: string): Promise<Image | undefined> {
-        const object = await ANALOGS_BUCKET.get(id);
+    async getImageById(ANALOGS_BUCKET: R2Bucket, ANALOGS_METADATA_DB: D1Database, id: string, rotation: Rotation = 0): Promise<Image | undefined> {
+        const object = await ANALOGS_BUCKET.get(blobKey(id, rotation));
 
         if (!object) {
             return undefined;
@@ -195,7 +199,7 @@ export class ImageService {
         const { offset, limit } = getPaginationParams(c);
 
         const metadataPromise = c.env.ANALOGS_METADATA_DB.prepare(
-            'SELECT id, name, description, content_type, created_at, hidden, stack FROM images ORDER BY created_at DESC LIMIT ? OFFSET ?'
+            'SELECT id, name, description, content_type, created_at, hidden, stack, rotation FROM images ORDER BY created_at DESC LIMIT ? OFFSET ?'
         ).bind(limit, offset).run();
 
         const countPromise = c.env.ANALOGS_METADATA_DB.prepare(
@@ -236,14 +240,20 @@ export class ImageService {
     }
 
     async updateImage(c: AppContext, id: string, changes: ImageChanges): Promise<Partial<Image> | undefined> {
+        // Before the row changes, so it never points at a turned copy that does not exist.
+        if (changes.rotation && !await this.storeRotated(c.env, id, changes.rotation)) {
+            return undefined;
+        }
+
         const row = await c.env.ANALOGS_METADATA_DB.prepare(
-            `UPDATE images SET description = COALESCE(?, description), hidden = COALESCE(?, hidden), stack = CASE WHEN ? THEN ? ELSE stack END
-             WHERE id = ? RETURNING id, name, description, content_type, created_at, hidden, stack`
+            `UPDATE images SET description = COALESCE(?, description), hidden = COALESCE(?, hidden), stack = CASE WHEN ? THEN ? ELSE stack END, rotation = COALESCE(?, rotation)
+             WHERE id = ? RETURNING id, name, description, content_type, created_at, hidden, stack, rotation`
         ).bind(
             changes.description ?? null,
             changes.hidden === undefined ? null : Number(changes.hidden),
             changes.stack === undefined ? 0 : 1,
             changes.stack ?? null,
+            changes.rotation ?? null,
             id,
         ).first();
 
@@ -349,7 +359,25 @@ export class ImageService {
     }
 
     private async deleteImageBlob(ANALOGS_BUCKET: R2Bucket, id: string): Promise<void> {
-        await ANALOGS_BUCKET.delete(id);
+        await ANALOGS_BUCKET.delete(ROTATIONS.map((rotation) => blobKey(id, rotation)));
+    }
+
+    // The original stays as uploaded, so every turn starts from it and loses no quality to earlier ones.
+    private async storeRotated(env: AppContext['env'], id: string, rotation: Exclude<Rotation, 0>): Promise<boolean> {
+        const key = blobKey(id, rotation);
+        if (await env.ANALOGS_BUCKET.head(key)) { return true; }
+
+        const original = await env.ANALOGS_BUCKET.get(id);
+        const contentType = original?.httpMetadata?.contentType;
+        if (!original || !contentType) { return false; }
+
+        const turned = await env.IMAGES
+            .input(bufferToStream(await original.arrayBuffer()))
+            .transform({ rotate: rotation })
+            .output({ format: contentType as ImageOutputOptions['format'], quality: 90 });
+        // R2 needs to know the length, which the transformed stream does not carry.
+        await env.ANALOGS_BUCKET.put(key, await turned.response().arrayBuffer(), { httpMetadata: { contentType } });
+        return true;
     }
 
     private async generateImageAltText(AI_WORKER: Ai, IMAGES: ImagesBinding, fileBuffer: ArrayBuffer, contentType: string): Promise<string> {

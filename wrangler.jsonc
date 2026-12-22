@@ -35,6 +35,7 @@
   "secrets": {
     "required": [
       "POLICY_AUD",
+      "WRITE_API_KEY",
     ],
   },
   /**
@@ -100,6 +101,7 @@
       "secrets": {
         "required": [
           "POLICY_AUD",
+          "WRITE_API_KEY",
         ],
       },
       /**

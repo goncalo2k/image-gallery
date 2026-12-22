@@ -47,18 +47,23 @@ export class ImageController {
         const id = String(c.req.param('id'));
         try {
             // Checked before the cache, so hiding a photo also closes the copies cached at every location.
-            const hidden = await this.imageService.isImageHidden(c.env.ANALOGS_METADATA_DB, id);
-            if (hidden === undefined || (hidden && !await hasValidWriteKey(c))) {
+            const state = await this.imageService.getImageState(c.env.ANALOGS_METADATA_DB, id);
+            if (!state || (state.hidden && !await hasValidWriteKey(c))) {
                 return c.json({ errorMessage: `Image with id ${id} not found` }, 404);
             }
+            const { hidden, rotation } = state;
 
-            const match = hidden ? undefined : await caches.default.match(c.req.raw.url);
+            // Built from what is stored, not from the query, so a turned photo never gets an old copy.
+            const cacheKey = new URL(c.req.raw.url);
+            cacheKey.search = rotation ? `?rotation=${rotation}` : '';
+
+            const match = hidden ? undefined : await caches.default.match(cacheKey.href);
             if (match) {
                 console.info(`Matched GET request for ${id}`)
                 return withCacheControl(match, PUBLIC_CACHE_CONTROL);
             }
 
-            const image = await this.imageService.getImageById(c.env.ANALOGS_BUCKET, c.env.ANALOGS_METADATA_DB, id);
+            const image = await this.imageService.getImageById(c.env.ANALOGS_BUCKET, c.env.ANALOGS_METADATA_DB, id, rotation);
             if (!image) {
                 return c.json({ errorMessage: `Image with id ${id} not found` }, 404);
             }
@@ -72,7 +77,7 @@ export class ImageController {
                     'Content-Type': image.contentType,
                     [headerName]: toHeaderValue(image.description),
                     'Cache-Control': hidden ? 'private, no-store' : EDGE_CACHE_CONTROL,
-                    'ETag': `"${id}-${image.createdAt}"`,
+                    'ETag': `"${id}-${image.createdAt}-${rotation}"`,
                     'Accept-Ranges': 'bytes'
                 },
             });
@@ -80,7 +85,7 @@ export class ImageController {
 
             try {
                 c.executionCtx.waitUntil(
-                    caches.default.put(c.req.raw.url, response.clone()).catch((cacheError: unknown) => {
+                    caches.default.put(cacheKey.href, response.clone()).catch((cacheError: unknown) => {
                         console.warn('Failed to cache image:', cacheError);
                     })
                 );
@@ -130,7 +135,7 @@ export class ImageController {
     async updateImage(c: AppContext): Promise<Response> {
         const id = String(c.req.param('id'));
         const body: unknown = await c.req.json().catch(() => undefined);
-        const { description: rawDescription, hidden, stack: rawStack } = (body ?? {}) as { description?: unknown; hidden?: unknown; stack?: unknown };
+        const { description: rawDescription, hidden, stack: rawStack, rotation } = (body ?? {}) as { description?: unknown; hidden?: unknown; stack?: unknown; rotation?: unknown };
         const description = typeof rawDescription === 'string' ? rawDescription.trim() : undefined;
         if (rawDescription !== undefined && (!description || description.length > MAX_DESCRIPTION_LENGTH)) {
             return c.json({ errorMessage: `A description must have 1 to ${MAX_DESCRIPTION_LENGTH} characters` }, 400);
@@ -142,12 +147,15 @@ export class ImageController {
         if (rawStack !== undefined && stack === undefined) {
             return c.json({ errorMessage: 'stack must be a name, or null to take the image out of its stack' }, 400);
         }
-        if (description === undefined && hidden === undefined && stack === undefined) {
-            return c.json({ errorMessage: 'Send a description, hidden or stack' }, 400);
+        if (rotation !== undefined && rotation !== 0 && rotation !== 90 && rotation !== 180 && rotation !== 270) {
+            return c.json({ errorMessage: 'rotation must be 0, 90, 180 or 270' }, 400);
+        }
+        if (description === undefined && hidden === undefined && stack === undefined && rotation === undefined) {
+            return c.json({ errorMessage: 'Send a description, hidden, stack or rotation' }, 400);
         }
 
         try {
-            const image = await this.imageService.updateImage(c, id, { description, hidden, stack });
+            const image = await this.imageService.updateImage(c, id, { description, hidden, stack, rotation });
             if (!image) {
                 return c.json({ errorMessage: `Image with id ${id} not found` }, 404);
             }
